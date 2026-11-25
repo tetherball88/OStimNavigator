@@ -63,6 +63,9 @@ namespace OStimNavigator {
             if (s_descriptionsLoaded) {
                 return;
             }
+            if (!IsOStimNetAvailable()) {
+                return;
+            }
 
             s_animationDescriptions.clear();
 
@@ -132,6 +135,10 @@ namespace OStimNavigator {
 
         // Save description to JSON file
         static void SaveDescriptionToFile(const std::string& sceneId, const std::string& description, const std::string& targetFileName) {
+            if (!IsOStimNetAvailable()) {
+                SKSE::log::warn("OStimNet not installed — skipping SaveDescriptionToFile for '{}'", sceneId);
+                return;
+            }
             std::filesystem::path descriptionsPath = "Data/SKSE/Plugins/OStimNet/animationsDescriptions";
 
             // Create directory if it doesn't exist

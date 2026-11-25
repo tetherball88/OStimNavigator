@@ -121,17 +121,24 @@ SKSEPluginLoad(const LoadInterface* skse) {
                         // Load actor properties database
                         OStimNavigator::ActorPropertiesDatabase::GetSingleton().LoadActorProperties();
 
-                        // Load animation description database
-                        OStimNavigator::OStimNetMetaData::GetSingleton().LoadDescriptions();
+                        const bool ostimNetInstalled = OStimNavigator::OStimNetIntegration::IsOStimNetAvailable();
+                        if (ostimNetInstalled) {
+                            // Load animation description database
+                            OStimNavigator::OStimNetMetaData::GetSingleton().LoadDescriptions();
 
-                        // Load scene meta database
-                        OStimNavigator::OStimNetMetaData::GetSingleton().LoadSceneMeta();
+                            // Load scene meta database
+                            OStimNavigator::OStimNetMetaData::GetSingleton().LoadSceneMeta();
+                        } else {
+                            SKSE::log::info("OStimNet not installed — skipping OStimNet descriptions and metadata.");
+                        }
 
                         // Load scene database
                         OStimNavigator::SceneDatabase::GetSingleton().LoadScenes();
 
-                        // Auto-populate positions in scene meta from scene tags (skips scenes that already have positions)
-                        OStimNavigator::OStimNetMetaData::GetSingleton().AutoPopulatePositions();
+                        if (ostimNetInstalled) {
+                            // Auto-populate positions in scene meta from scene tags (skips scenes that already have positions)
+                            OStimNavigator::OStimNetMetaData::GetSingleton().AutoPopulatePositions();
+                        }
 
                         // Initialize PrismaUI (acquire API handle once at data load time)
                         OStimNavigator::PrismaUIManager::GetSingleton().Initialize();
@@ -190,6 +197,7 @@ const char* ONavBuildSceneDescription(const char* sceneId, uint32_t threadID) {
 extern "C" __declspec(dllexport)
 const char* ONavGetAnimationDescription(const char* sceneId) {
     if (!sceneId) return "";
+    if (!OStimNavigator::OStimNetIntegration::IsOStimNetAvailable()) return "";
     OStimNavigator::OStimNetIntegration::LoadAnimationDescriptions();
     const auto* descEntry = OStimNavigator::OStimNetMetaData::GetSingleton().GetEffectiveDescription(sceneId);
     if (!descEntry || descEntry->description.empty()) return "";

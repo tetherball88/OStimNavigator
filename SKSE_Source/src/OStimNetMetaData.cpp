@@ -1,4 +1,5 @@
 #include "OStimNetMetaData.h"
+#include "OStimNetIntegration.h"
 #include "SceneDescriptionData.h"
 #include "JsonUtils.h"
 #include "SceneDatabase.h"
@@ -20,6 +21,10 @@ namespace OStimNavigator {
 
     void OStimNetMetaData::LoadDescriptions() {
         if (m_loaded) {
+            return;
+        }
+        if (!OStimNetIntegration::IsOStimNetAvailable()) {
+            SKSE::log::debug("OStimNetMetaData: OStimNet not installed — skipping LoadDescriptions");
             return;
         }
 
@@ -133,6 +138,10 @@ namespace OStimNavigator {
     }
 
     bool OStimNetMetaData::SaveDescription(const std::string& sceneId, const std::string& description) {
+        if (!OStimNetIntegration::IsOStimNetAvailable()) {
+            SKSE::log::warn("OStimNetMetaData: OStimNet not installed — skipping SaveDescription for '{}'", sceneId);
+            return false;
+        }
         std::string id = sceneId;
         StringUtils::ToLower(id);
 
@@ -254,6 +263,10 @@ namespace OStimNavigator {
 
     void OStimNetMetaData::LoadSceneMeta() {
         m_sceneMeta.clear();
+        if (!OStimNetIntegration::IsOStimNetAvailable()) {
+            SKSE::log::debug("OStimNetMetaData: OStimNet not installed — skipping LoadSceneMeta");
+            return;
+        }
 
         std::filesystem::path filePath(k_metaFilePath);
         if (!std::filesystem::exists(filePath)) {
@@ -309,6 +322,10 @@ namespace OStimNavigator {
     }
 
     bool OStimNetMetaData::SaveSceneMeta(const std::string& sceneId, const SceneMeta& meta) {
+        if (!OStimNetIntegration::IsOStimNetAvailable()) {
+            SKSE::log::warn("OStimNetMetaData: OStimNet not installed — skipping SaveSceneMeta for '{}'", sceneId);
+            return false;
+        }
         std::string id = sceneId;
         StringUtils::ToLower(id);
 
@@ -359,6 +376,10 @@ namespace OStimNavigator {
     }
 
     void OStimNetMetaData::AutoPopulatePositions() {
+        if (!OStimNetIntegration::IsOStimNetAvailable()) {
+            SKSE::log::debug("OStimNetMetaData: OStimNet not installed — skipping AutoPopulatePositions");
+            return;
+        }
         // Canonical set for direct tag matches.
         const auto& positionsList = GetPositionSuggestions();
         std::unordered_set<std::string> positionsSet(positionsList.begin(), positionsList.end());
@@ -419,6 +440,11 @@ namespace OStimNavigator {
     void OStimNetMetaData::SaveDescriptionAsync(const std::string& sceneId,
                                                 const std::string& description,
                                                 std::function<void(bool)> onComplete) {
+        if (!OStimNetIntegration::IsOStimNetAvailable()) {
+            SKSE::log::warn("OStimNetMetaData: OStimNet not installed — skipping SaveDescriptionAsync for '{}'", sceneId);
+            if (onComplete) onComplete(false);
+            return;
+        }
         // ── gather needed info on the game thread (fast in-memory lookups) ──
         std::string id = sceneId;
         StringUtils::ToLower(id);
@@ -495,6 +521,11 @@ namespace OStimNavigator {
     void OStimNetMetaData::SaveSceneMetaAsync(const std::string& sceneId,
                                               const SceneMeta& meta,
                                               std::function<void(bool)> onComplete) {
+        if (!OStimNetIntegration::IsOStimNetAvailable()) {
+            SKSE::log::warn("OStimNetMetaData: OStimNet not installed — skipping SaveSceneMetaAsync for '{}'", sceneId);
+            if (onComplete) onComplete(false);
+            return;
+        }
         // ── gather needed info on the game thread ────────────────────────────
         std::string id = sceneId;
         StringUtils::ToLower(id);
