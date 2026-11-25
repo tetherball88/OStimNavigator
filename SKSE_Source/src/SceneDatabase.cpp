@@ -112,6 +112,29 @@ namespace OStimNavigator {
         scene.isIntroOrIdle = false;
         scene.phaseRank = -1;
 
+        auto hasTag = [&scene](const std::string& t) {
+            return std::find(scene.tags.begin(), scene.tags.end(), t) != scene.tags.end();
+        };
+        if (scene.isTransition && !hasTag("transition")) {
+            scene.tags.push_back("transition");
+            m_allTags.insert("transition");
+        }
+        if (!scene.isTransition && scene.actors.size() > 1) {
+            bool allMale = true;
+            bool allFemale = true;
+            for (const auto& a : scene.actors) {
+                if (a.intendedSex != "male") allMale = false;
+                if (a.intendedSex != "female") allFemale = false;
+            }
+            if (allMale && !hasTag("gay")) {
+                scene.tags.push_back("gay");
+                m_allTags.insert("gay");
+            } else if (allFemale && !hasTag("lesbian")) {
+                scene.tags.push_back("lesbian");
+                m_allTags.insert("lesbian");
+            }
+        }
+
         for (const auto& tag : scene.tags) {
             if (tag == "intro" || tag == "idle") {
                 scene.isIntroOrIdle = true;
@@ -135,6 +158,27 @@ namespace OStimNavigator {
 
         auto& actionDB = ActionDatabase::GetSingleton();
         for (auto& action : scene.actions) {
+            if (!action.type.empty()) {
+                if (const ActionData* actionData = actionDB.GetAction(action.type)) {
+                    int actorIdx = action.actor;
+                    int targetIdx = (action.target >= 0) ? action.target : action.actor;
+                    int performerIdx = (action.performer >= 0) ? action.performer : action.actor;
+                    int actorSize = static_cast<int>(scene.actors.size());
+
+                    if (actorIdx >= 0 && actorIdx < actorSize) {
+                        scene.actors[actorIdx].requirements.insert(
+                            actionData->actorRequirements.begin(), actionData->actorRequirements.end());
+                    }
+                    if (targetIdx >= 0 && targetIdx < actorSize) {
+                        scene.actors[targetIdx].requirements.insert(
+                            actionData->targetRequirements.begin(), actionData->targetRequirements.end());
+                    }
+                    if (performerIdx >= 0 && performerIdx < actorSize) {
+                        scene.actors[performerIdx].requirements.insert(
+                            actionData->performerRequirements.begin(), actionData->performerRequirements.end());
+                    }
+                }
+            }
             if (action.type.empty()) {
                 action.phaseRank = -1;
                 continue;
@@ -215,6 +259,10 @@ namespace OStimNavigator {
             scene.length = j.value("length", 0.0f);
             scene.noRandomSelection = j.value("noRandomSelection", false);
             scene.furnitureType = j.value("furniture", "");
+            StringUtils::ToLower(scene.furnitureType);
+            if (scene.furnitureType == "none" || scene.furnitureType == "floor") {
+                scene.furnitureType.clear();
+            }
 
             // Check if transition
             if (j.contains("destination")) {
@@ -363,6 +411,14 @@ namespace OStimNavigator {
                 actor.intendedSex = actorJson["intendedSex"].get<std::string>();
                 StringUtils::ToLower(actor.intendedSex);
             }
+
+            if (actorJson.contains("type") && actorJson["type"].is_string()) {
+                actor.type = actorJson["type"].get<std::string>();
+                StringUtils::ToLower(actor.type);
+            }
+            if (actor.type.empty()) {
+                actor.type = "npc";
+            }
             
             actor.animationIndex = actorJson.value("animationIndex", -1);
             
@@ -373,6 +429,16 @@ namespace OStimNavigator {
                         StringUtils::ToLower(tag);
                         actor.tags.push_back(tag);
                         m_allActorTags.insert(tag);
+                    }
+                }
+            }
+
+            if (actorJson.contains("requirements") && actorJson["requirements"].is_array()) {
+                for (const auto& reqJson : actorJson["requirements"]) {
+                    if (reqJson.is_string()) {
+                        std::string req = reqJson.get<std::string>();
+                        StringUtils::ToLower(req);
+                        actor.requirements.insert(req);
                     }
                 }
             }
@@ -482,6 +548,10 @@ namespace OStimNavigator {
             scene.length            = j.value("length", 0.0f);
             scene.noRandomSelection = j.value("noRandomSelection", false);
             scene.furnitureType     = j.value("furniture", "");
+            StringUtils::ToLower(scene.furnitureType);
+            if (scene.furnitureType == "none" || scene.furnitureType == "floor") {
+                scene.furnitureType.clear();
+            }
 
             if (j.contains("destination")) {
                 scene.isTransition = true;

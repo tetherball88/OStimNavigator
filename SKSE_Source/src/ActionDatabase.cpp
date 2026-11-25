@@ -18,10 +18,14 @@ namespace OStimNavigator {
         }
 
         m_actions.clear();
+        m_actionTags.clear();
         m_aliases.clear();
         m_allTags.clear();
         m_tagBuckets.clear();
         m_availableInScenes.clear();
+
+        // Load action tag definitions before actions so action role requirements can merge tag requirements
+        LoadActionTags();
 
         // Path to OStim actions directory
         std::filesystem::path actionsPath = "Data/SKSE/Plugins/OStim/actions";
@@ -37,8 +41,45 @@ namespace OStimNavigator {
             }
         }
 
-        SKSE::log::info("Loaded {} actions with {} aliases", m_actions.size(), m_aliases.size());
+        SKSE::log::info("Loaded {} actions with {} aliases ({} action tags)", m_actions.size(), m_aliases.size(), m_actionTags.size());
         m_loaded = true;
+    }
+
+    void ActionDatabase::LoadActionTags() {
+        std::filesystem::path tagsPath = "Data/SKSE/Plugins/OStim/action tags";
+        JsonUtils::LoadJsonFilesFromDirectory(tagsPath,
+            [this](const std::filesystem::path& path) {
+                ParseActionTagFile(path);
+            });
+    }
+
+    void ActionDatabase::ParseActionTagFile(const std::filesystem::path& filePath) {
+        try {
+            std::ifstream file(filePath);
+            if (!file.is_open()) {
+                SKSE::log::warn("Failed to open action tag file: {}", filePath.string());
+                return;
+            }
+
+            json j;
+            file >> j;
+
+            std::string tag = filePath.stem().string();
+            StringUtils::ToLower(tag);
+
+            ActionTagData tagData;
+            ParseRoleRequirements(j, tagData.actorRequirements, tagData.targetRequirements, tagData.performerRequirements);
+            m_actionTags[tag] = tagData;
+
+            // OStim also registers a role-inverted "-<tag>" variant (swapping actor and target)
+            ActionTagData invertedData;
+            invertedData.actorRequirements = tagData.targetRequirements;
+            invertedData.targetRequirements = tagData.actorRequirements;
+            invertedData.performerRequirements = tagData.performerRequirements;
+            m_actionTags["-" + tag] = std::move(invertedData);
+        } catch (const std::exception& e) {
+            SKSE::log::error("Error parsing action tag file {}: {}", filePath.string(), e.what());
+        }
     }
 
     void ActionDatabase::ParseActionFile(const std::filesystem::path& filePath) {
@@ -58,7 +99,17 @@ namespace OStimNavigator {
 
             ParseAliases(j, action);
             ParseTags(j, action);
-            ParseRoleRequirements(j, action);
+            ParseRoleRequirements(j, action.actorRequirements, action.targetRequirements, action.performerRequirements);
+
+            // Merge role requirements contributed by action tags (per OStim mergeTags)
+            for (const auto& tag : action.tags) {
+                auto tagIt = m_actionTags.find(tag);
+                if (tagIt != m_actionTags.end()) {
+                    action.actorRequirements.insert(tagIt->second.actorRequirements.begin(), tagIt->second.actorRequirements.end());
+                    action.targetRequirements.insert(tagIt->second.targetRequirements.begin(), tagIt->second.targetRequirements.end());
+                    action.performerRequirements.insert(tagIt->second.performerRequirements.begin(), tagIt->second.performerRequirements.end());
+                }
+            }
 
             m_actions[action.type] = action;
 
@@ -82,15 +133,18 @@ namespace OStimNavigator {
         });
     }
 
-    void ActionDatabase::ParseRoleRequirements(const nlohmann::json& j, ActionData& action) {
+    void ActionDatabase::ParseRoleRequirements(const nlohmann::json& j,
+                                               std::unordered_set<std::string>& actorReqs,
+                                               std::unordered_set<std::string>& targetReqs,
+                                               std::unordered_set<std::string>& performerReqs) {
         if (j.contains("actor") && j["actor"].is_object()) {
-            action.actorRequirements = ParseActorRequirements(j["actor"]);
+            actorReqs = ParseActorRequirements(j["actor"]);
         }
         if (j.contains("target") && j["target"].is_object()) {
-            action.targetRequirements = ParseActorRequirements(j["target"]);
+            targetReqs = ParseActorRequirements(j["target"]);
         }
         if (j.contains("performer") && j["performer"].is_object()) {
-            action.performerRequirements = ParseActorRequirements(j["performer"]);
+            performerReqs = ParseActorRequirements(j["performer"]);
         }
     }
 
@@ -135,13 +189,21 @@ namespace OStimNavigator {
         if (it != m_actions.end()) {
             return &it->second;
         }
+        auto defaultIt = m_actions.find("default");
+        if (defaultIt != m_actions.end()) {
+            return &defaultIt->second;
+        }
         return nullptr;
     }
 
     const ActionData* ActionDatabase::FindAction(const std::string& typeOrAlias) const {
         std::string resolved = ResolveActionType(typeOrAlias);
         auto it = m_actions.find(resolved);
-        return (it != m_actions.end()) ? &it->second : nullptr;
+        if (it != m_actions.end()) {
+            return &it->second;
+        }
+        auto defaultIt = m_actions.find("default");
+        return (defaultIt != m_actions.end()) ? &defaultIt->second : nullptr;
     }
 
     bool ActionDatabase::ActionHasTag(const std::string& type, const std::string& tag) const {

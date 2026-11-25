@@ -53,6 +53,83 @@ namespace OStimNavigator {
             return true;
         }
 
+        struct SlotInfo {
+            RE::Actor* actor = nullptr;
+            bool isMale = false;
+            bool hasPenis = false;
+            std::string effectiveSex;
+            std::string actorType = "npc";
+            std::unordered_set<std::string> reqs;
+        };
+
+        SlotInfo BuildSlotInfo(RE::Actor* actor, bool fetchReqs, const ActorPropertiesDatabase& propsDB) {
+            SlotInfo info;
+            info.actor = actor;
+            if (!actor) {
+                return info;
+            }
+
+            if (auto* base = actor->GetActorBase()) {
+                info.isMale = (base->GetSex() == RE::SEXES::kMale);
+            }
+
+            bool hasSchlongFaction = propsDB.IsLoaded() && propsDB.HasSchlongifiedFaction(actor);
+            if (fetchReqs && propsDB.IsLoaded()) {
+                info.reqs = propsDB.GetActorRequirements(actor);
+                if (hasSchlongFaction) {
+                    info.reqs.insert("penis");
+                }
+                info.hasPenis = hasSchlongFaction || (info.reqs.find("penis") != info.reqs.end());
+            } else {
+                info.hasPenis = info.isMale || hasSchlongFaction;
+            }
+
+            if (propsDB.IsLoaded()) {
+                info.actorType = propsDB.GetActorType(actor);
+                info.effectiveSex = propsDB.GetEffectiveActorSex(actor, info.hasPenis);
+            } else {
+                info.actorType = "npc";
+                info.effectiveSex = info.isMale ? "male" : "female";
+            }
+            return info;
+        }
+
+        bool IsSceneActorsCompatible(
+            const SceneData* scene,
+            const std::vector<SlotInfo>& slots,
+            bool useIntendedSex,
+            bool checkReqs
+        ) {
+            const uint32_t actorCount = static_cast<uint32_t>(slots.size());
+            for (uint32_t i = 0; i < actorCount && i < scene->actors.size(); ++i) {
+                if (!slots[i].actor) {
+                    continue;
+                }
+
+                // OStim always validates actor type ("npc", etc.), even when unrestricted
+                const auto& reqType = scene->actors[i].type;
+                if (!reqType.empty() && reqType != slots[i].actorType) {
+                    return false;
+                }
+
+                if (useIntendedSex) {
+                    const auto& intendedSex = scene->actors[i].intendedSex;
+                    if (!intendedSex.empty() &&
+                        slots[i].effectiveSex != "agender" &&
+                        slots[i].effectiveSex != intendedSex) {
+                        return false;
+                    }
+                }
+
+                if (checkReqs) {
+                    if (!ValidateRoleRequirements(scene->actors[i].requirements, slots[i].reqs, true)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
         // Helper: Format sorted vector of strings as JSON array
         std::string VectorToJsonArray(const std::vector<std::string>& items) {
             std::string json = "[";
@@ -114,27 +191,10 @@ namespace OStimNavigator {
                 propsDB.ClearCache();
             }
 
-            struct SlotInfo {
-                RE::Actor* actor = nullptr;
-                bool isMale = false;
-                bool hasPenis = false;
-                std::unordered_set<std::string> reqs;
-            };
             std::vector<SlotInfo> slots(actorCount);
 
             for (uint32_t i = 0; i < actorCount; ++i) {
-                slots[i].actor = actors[i];
-                if (RE::Actor* actor = actors[i]) {
-                    if (auto* base = actor->GetActorBase()) {
-                        slots[i].isMale = (base->GetSex() == RE::SEXES::kMale);
-                    }
-                    if (propsDB.IsLoaded()) {
-                        slots[i].reqs = propsDB.GetActorRequirements(actor);
-                        slots[i].hasPenis = (slots[i].reqs.find("penis") != slots[i].reqs.end());
-                    } else {
-                        slots[i].hasPenis = slots[i].isMale;
-                    }
-                }
+                slots[i] = BuildSlotInfo(actors[i], true, propsDB);
             }
 
             // When called pre-start (before OActorUtil.Sort has run), sort actors into OStim's slot order:
@@ -164,7 +224,7 @@ namespace OStimNavigator {
                 if (!slots[i].actor) {
                     setupKey += "null";
                 } else {
-                    setupKey += (slots[i].isMale ? "M:" : "F:");
+                    setupKey += slots[i].effectiveSex + ":" + slots[i].actorType + ":";
                     if (validateRequirements) {
                         auto sortedReqs = StringUtils::SetToSortedVector(slots[i].reqs);
                         for (size_t r = 0; r < sortedReqs.size(); ++r) {
@@ -207,49 +267,8 @@ namespace OStimNavigator {
                 if (checkFurniture && !furnitureDB.IsSceneCompatible(threadFurnitureTypes, scene->furnitureType))
                     continue;
 
-                if (useIntendedSex) {
-                    bool sexMismatch = false;
-                    for (uint32_t i = 0; i < actorCount && i < scene->actors.size(); ++i) {
-                        const auto& intendedSex = scene->actors[i].intendedSex;
-                        if (slots[i].actor) {
-                            if ((intendedSex == "male" && !slots[i].isMale) ||
-                                (intendedSex == "female" && slots[i].isMale)) {
-                                sexMismatch = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (sexMismatch) continue;
-                }
-
-                if (checkReqs) {
-                    bool requirementsMismatch = false;
-                    for (const auto& sceneAction : scene->actions) {
-                        const ActionData* actionData = actionDB.GetAction(sceneAction.type);
-                        if (!actionData) continue;
-
-                        int actorIdx = sceneAction.actor;
-                        int targetIdx = (sceneAction.target >= 0) ? sceneAction.target : sceneAction.actor;
-                        int performerIdx = (sceneAction.performer >= 0) ? sceneAction.performer : sceneAction.actor;
-
-                        if (actorIdx >= 0 && static_cast<uint32_t>(actorIdx) < actorCount) {
-                            if (!ValidateRoleRequirements(actionData->actorRequirements, slots[actorIdx].reqs, slots[actorIdx].actor != nullptr)) {
-                                requirementsMismatch = true; break;
-                            }
-                        }
-                        if (targetIdx >= 0 && static_cast<uint32_t>(targetIdx) < actorCount) {
-                            if (!ValidateRoleRequirements(actionData->targetRequirements, slots[targetIdx].reqs, slots[targetIdx].actor != nullptr)) {
-                                requirementsMismatch = true; break;
-                            }
-                        }
-                        if (performerIdx >= 0 && static_cast<uint32_t>(performerIdx) < actorCount) {
-                            if (!ValidateRoleRequirements(actionData->performerRequirements, slots[performerIdx].reqs, slots[performerIdx].actor != nullptr)) {
-                                requirementsMismatch = true; break;
-                            }
-                        }
-                    }
-                    if (requirementsMismatch) continue;
-                }
+                if (!IsSceneActorsCompatible(scene, slots, useIntendedSex, checkReqs))
+                    continue;
 
                 newEntry.compatibleScenes.push_back(scene);
 
@@ -538,31 +557,21 @@ namespace OStimNavigator {
                 : "";
 
             // Only needed when !standardCompatFlags (user unchecked hideTransitions/hideNonRandom/hideIntroIdle in UI)
-            std::vector<RE::Actor*> threadActors;
-            std::vector<bool> actorIsMale;
-            std::vector<std::unordered_set<std::string>> actorReqs;
+            std::vector<SlotInfo> slots;
             std::unordered_set<std::string> threadFurnitureTypes;
             uint32_t threadActorCount = 0;
 
             if (!baseCandidates) {
-                threadActors = ostim.GetActorsFromThread(threadID);
+                auto threadActors = ostim.GetActorsFromThread(threadID);
                 threadActorCount = static_cast<uint32_t>(threadActors.size());
-                actorIsMale.resize(threadActorCount, false);
-                actorReqs.resize(threadActorCount);
+                slots.resize(threadActorCount);
 
                 auto& propsDB = ActorPropertiesDatabase::GetSingleton();
                 if (settings.validateRequirements && propsDB.IsLoaded()) {
                     propsDB.ClearCache();
                 }
                 for (uint32_t i = 0; i < threadActorCount; ++i) {
-                    if (RE::Actor* actor = threadActors[i]) {
-                        if (auto* base = actor->GetActorBase()) {
-                            actorIsMale[i] = (base->GetSex() == RE::SEXES::kMale);
-                        }
-                        if (settings.validateRequirements && propsDB.IsLoaded()) {
-                            actorReqs[i] = propsDB.GetActorRequirements(actor);
-                        }
-                    }
+                    slots[i] = BuildSlotInfo(threadActors[i], settings.validateRequirements, propsDB);
                 }
                 if (furnitureDB.IsLoaded() && !threadActors.empty() && threadActors[0]) {
                     threadFurnitureTypes = furnitureDB.GetFurnitureTypesFromActor(threadActors[0]);
@@ -572,7 +581,7 @@ namespace OStimNavigator {
 
             const bool checkFurniture = !standardCompatFlags && furnitureDB.IsLoaded();
             const bool checkReqs = !standardCompatFlags && settings.validateRequirements &&
-                                   actionDB.IsLoaded() && ActorPropertiesDatabase::GetSingleton().IsLoaded();
+                                   ActorPropertiesDatabase::GetSingleton().IsLoaded();
 
             for (auto* scene : *baseCandidates) {
                 if (!scene) continue;
@@ -587,49 +596,8 @@ namespace OStimNavigator {
                     if (settings.hideIntroIdle && scene->isIntroOrIdle)
                         continue;
 
-                    if (settings.useIntendedSex) {
-                        bool sexMismatch = false;
-                        for (uint32_t i = 0; i < threadActorCount && i < scene->actors.size(); ++i) {
-                            const auto& intendedSex = scene->actors[i].intendedSex;
-                            if (threadActors[i]) {
-                                if ((intendedSex == "male" && !actorIsMale[i]) ||
-                                    (intendedSex == "female" && actorIsMale[i])) {
-                                    sexMismatch = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if (sexMismatch) continue;
-                    }
-
-                    if (checkReqs) {
-                        bool requirementsMismatch = false;
-                        for (const auto& sceneAction : scene->actions) {
-                            const ActionData* actionData = actionDB.GetAction(sceneAction.type);
-                            if (!actionData) continue;
-
-                            int actorIdx = sceneAction.actor;
-                            int targetIdx = (sceneAction.target >= 0) ? sceneAction.target : sceneAction.actor;
-                            int performerIdx = (sceneAction.performer >= 0) ? sceneAction.performer : sceneAction.actor;
-
-                            if (actorIdx >= 0 && static_cast<uint32_t>(actorIdx) < threadActorCount) {
-                                if (!ValidateRoleRequirements(actionData->actorRequirements, actorReqs[actorIdx], threadActors[actorIdx] != nullptr)) {
-                                    requirementsMismatch = true; break;
-                                }
-                            }
-                            if (targetIdx >= 0 && static_cast<uint32_t>(targetIdx) < threadActorCount) {
-                                if (!ValidateRoleRequirements(actionData->targetRequirements, actorReqs[targetIdx], threadActors[targetIdx] != nullptr)) {
-                                    requirementsMismatch = true; break;
-                                }
-                            }
-                            if (performerIdx >= 0 && static_cast<uint32_t>(performerIdx) < threadActorCount) {
-                                if (!ValidateRoleRequirements(actionData->performerRequirements, actorReqs[performerIdx], threadActors[performerIdx] != nullptr)) {
-                                    requirementsMismatch = true; break;
-                                }
-                            }
-                        }
-                        if (requirementsMismatch) continue;
-                    }
+                    if (!IsSceneActorsCompatible(scene, slots, settings.useIntendedSex, checkReqs))
+                        continue;
                 }
 
                 // Search filter (name or ID)

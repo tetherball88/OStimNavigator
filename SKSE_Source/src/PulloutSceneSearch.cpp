@@ -1,12 +1,14 @@
 #include "PulloutSceneSearch.h"
 #include "SceneDatabase.h"
 #include "ActionDatabase.h"
+#include "ActorPropertiesDatabase.h"
+#include "FurnitureDatabase.h"
 #include "SceneSimilarity.h"
 #include "OStimIntegration.h"
 #include <algorithm>
 #include <cctype>
-#include <vector>
 #include <unordered_set>
+#include <vector>
 #include <cmath>
 
 namespace OStimNavigator {
@@ -17,6 +19,27 @@ namespace OStimNavigator {
             if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) {
                 return false;
             }
+        }
+        return true;
+    }
+
+    static std::string GetActorEffectiveOrInferredSex(const ActorData& actor) {
+        if (CaseInsensitiveEquals(actor.intendedSex, "male")) return "male";
+        if (CaseInsensitiveEquals(actor.intendedSex, "female")) return "female";
+        bool hasVagina = actor.requirements.count("vagina") > 0;
+        bool hasPenis = actor.requirements.count("penis") > 0 || actor.requirements.count("testicles") > 0;
+        if (hasVagina && !hasPenis) return "female";
+        if (hasPenis && !hasVagina) return "male";
+        return "";
+    }
+
+    static bool ValidateReqsSubset(
+        const std::unordered_set<std::string>& required,
+        const std::unordered_set<std::string>& actorReqs)
+    {
+        if (required.empty()) return true;
+        for (const auto& req : required) {
+            if (actorReqs.find(req) == actorReqs.end()) return false;
         }
         return true;
     }
@@ -59,26 +82,32 @@ namespace OStimNavigator {
         if (!currentScene || currentScene->actors.empty()) return "";
 
         auto& actionDB = ActionDatabase::GetSingleton();
+        auto& ostim = OStimIntegration::GetSingleton();
+        auto* threadIF = ostim.GetThreadInterface();
 
         // 1. If giver/receiver positions were not provided, infer them
         if (giverPos < 0 || receiverPos < 0) {
             std::vector<std::pair<int, int>> vaginalPairs;
+            std::vector<std::pair<int, int>> analPairs;
             for (const auto& action : currentScene->actions) {
-                if (action.type.empty()) continue;
+                if (action.type.empty() || action.actor < 0 || action.target < 0) continue;
                 std::string resolvedType = actionDB.ResolveActionType(action.type);
-                if (resolvedType == "vaginalsex" || actionDB.ActionHasTag(resolvedType, "vaginalsex") ||
-                    actionDB.ActionHasTag(resolvedType, "intercourse")) {
-                    if (action.actor >= 0 && action.target >= 0) {
-                        vaginalPairs.emplace_back(action.actor, action.target);
-                    }
+                if (resolvedType == "vaginalsex" || actionDB.ActionHasTag(resolvedType, "vaginalsex")) {
+                    vaginalPairs.emplace_back(action.actor, action.target);
+                } else if (resolvedType == "analsex" || actionDB.ActionHasTag(resolvedType, "analsex")) {
+                    analPairs.emplace_back(action.actor, action.target);
+                } else if (actionDB.ActionHasTag(resolvedType, "intercourse")) {
+                    vaginalPairs.emplace_back(action.actor, action.target);
                 }
+            }
+            if (vaginalPairs.empty() && !analPairs.empty()) {
+                vaginalPairs = std::move(analPairs);
             }
 
             if (vaginalPairs.size() == 1) {
                 giverPos = vaginalPairs[0].first;
                 receiverPos = vaginalPairs[0].second;
             } else if (vaginalPairs.size() > 1) {
-                auto* threadIF = OStimIntegration::GetSingleton().GetThreadInterface();
                 if (threadIF && threadIF->IsThreadValid(threadId)) {
                     constexpr uint32_t kMaxActors = 8;
                     OstimNG_API::Thread::ActorData buffer[kMaxActors];
@@ -129,15 +158,113 @@ namespace OStimNavigator {
         int currentGiverTier = GetPositionTier(currentScene->actors[giverPos].tags);
         int currentReceiverTier = GetPositionTier(currentScene->actors[receiverPos].tags);
 
-        // Helper: Slot sex compatibility
-        auto IsSexCompatible = [&](const SceneData* cand) -> bool {
+        auto& furnitureDB = FurnitureDatabase::GetSingleton();
+        auto& propsDB = ActorPropertiesDatabase::GetSingleton();
+
+        bool unrestricted = threadIF ? threadIF->IsUnrestrictedNavigation() : false;
+        bool intendedSexOnly = threadIF ? threadIF->IsIntendedSexOnly() : true;
+        uint32_t targetActorCount = static_cast<uint32_t>(currentScene->actors.size());
+
+        struct LiveSlotInfo {
+            RE::Actor* actor = nullptr;
+            std::string actorType = "npc";
+            std::string effectiveSex;
+            std::unordered_set<std::string> reqs;
+        };
+        std::vector<LiveSlotInfo> liveSlots(targetActorCount);
+        std::unordered_set<std::string> allowedFurnitureTypes;
+
+        if (threadIF && threadIF->IsThreadValid(threadId) &&
+            threadIF->GetActorCount(threadId) == targetActorCount) {
+            if (propsDB.IsLoaded()) {
+                propsDB.ClearCache();
+            }
+            for (uint32_t i = 0; i < targetActorCount; ++i) {
+                RE::Actor* a = ostim.GetActorFromThread(threadId, i);
+                liveSlots[i].actor = a;
+                if (a) {
+                    bool hasSchlong = propsDB.IsLoaded() && propsDB.HasSchlongifiedFaction(a);
+                    if (propsDB.IsLoaded()) {
+                        liveSlots[i].reqs = propsDB.GetActorRequirements(a);
+                        if (hasSchlong) {
+                            liveSlots[i].reqs.insert("penis");
+                        }
+                        bool hasPenis = hasSchlong || (liveSlots[i].reqs.count("penis") > 0);
+                        liveSlots[i].actorType = propsDB.GetActorType(a);
+                        liveSlots[i].effectiveSex = propsDB.GetEffectiveActorSex(a, hasPenis);
+                    } else if (auto* base = a->GetActorBase()) {
+                        liveSlots[i].effectiveSex = (base->GetSex() == RE::SEXES::kFemale) ? "female" : "male";
+                    }
+                }
+            }
+            if (furnitureDB.IsLoaded() && liveSlots[0].actor) {
+                allowedFurnitureTypes = furnitureDB.GetFurnitureTypesFromActor(liveSlots[0].actor);
+            }
+        }
+        if (furnitureDB.IsLoaded()) {
+            if (allowedFurnitureTypes.empty()) {
+                allowedFurnitureTypes = furnitureDB.GetFurnitureTypesFromID(currentScene->furnitureType);
+            } else if (!currentScene->furnitureType.empty()) {
+                auto sceneFurn = furnitureDB.GetFurnitureTypesFromID(currentScene->furnitureType);
+                allowedFurnitureTypes.insert(sceneFurn.begin(), sceneFurn.end());
+            }
+        }
+
+        // Helper: Slot sex, actor type, and requirement compatibility
+        auto IsActorsCompatible = [&](const SceneData* cand) -> bool {
             for (size_t i = 0; i < currentScene->actors.size(); ++i) {
-                const auto& curSex = currentScene->actors[i].intendedSex;
-                const auto& candSex = cand->actors[i].intendedSex;
-                bool curSpecific = (CaseInsensitiveEquals(curSex, "male") || CaseInsensitiveEquals(curSex, "female"));
-                bool candSpecific = (CaseInsensitiveEquals(candSex, "male") || CaseInsensitiveEquals(candSex, "female"));
-                if (curSpecific && candSpecific) {
-                    if (!CaseInsensitiveEquals(curSex, candSex)) {
+                if (liveSlots[i].actor) {
+                    const auto& candType = cand->actors[i].type;
+                    if (!candType.empty() && !CaseInsensitiveEquals(candType, liveSlots[i].actorType)) {
+                        return false;
+                    }
+                    if (!unrestricted) {
+                        if (intendedSexOnly) {
+                            std::string candSex = GetActorEffectiveOrInferredSex(cand->actors[i]);
+                            if (!candSex.empty() && liveSlots[i].effectiveSex != "agender" &&
+                                !CaseInsensitiveEquals(candSex, liveSlots[i].effectiveSex)) {
+                                return false;
+                            }
+                        }
+                        if (propsDB.IsLoaded() &&
+                            !ValidateReqsSubset(cand->actors[i].requirements, liveSlots[i].reqs)) {
+                            return false;
+                        }
+                    }
+                } else {
+                    const auto& curType = currentScene->actors[i].type;
+                    const auto& candType = cand->actors[i].type;
+                    if (!curType.empty() && !candType.empty() && !CaseInsensitiveEquals(curType, candType)) {
+                        return false;
+                    }
+                    if (!unrestricted && intendedSexOnly) {
+                        std::string curSex = GetActorEffectiveOrInferredSex(currentScene->actors[i]);
+                        std::string candSex = GetActorEffectiveOrInferredSex(cand->actors[i]);
+                        if (!curSex.empty() && !candSex.empty() && !CaseInsensitiveEquals(curSex, candSex)) {
+                            return false;
+                        }
+                    }
+                }
+            }
+
+            if (!unrestricted && propsDB.IsLoaded() && actionDB.IsLoaded()) {
+                for (const auto& sceneAction : cand->actions) {
+                    const ActionData* actionData = actionDB.GetAction(sceneAction.type);
+                    if (!actionData) continue;
+
+                    if (sceneAction.actor >= 0 && static_cast<uint32_t>(sceneAction.actor) < targetActorCount &&
+                        liveSlots[sceneAction.actor].actor &&
+                        !ValidateReqsSubset(actionData->actorRequirements, liveSlots[sceneAction.actor].reqs)) {
+                        return false;
+                    }
+                    if (sceneAction.target >= 0 && static_cast<uint32_t>(sceneAction.target) < targetActorCount &&
+                        liveSlots[sceneAction.target].actor &&
+                        !ValidateReqsSubset(actionData->targetRequirements, liveSlots[sceneAction.target].reqs)) {
+                        return false;
+                    }
+                    if (sceneAction.performer >= 0 && static_cast<uint32_t>(sceneAction.performer) < targetActorCount &&
+                        liveSlots[sceneAction.performer].actor &&
+                        !ValidateReqsSubset(actionData->performerRequirements, liveSlots[sceneAction.performer].reqs)) {
                         return false;
                     }
                 }
@@ -173,12 +300,15 @@ namespace OStimNavigator {
                 return false;
             }
 
-            // Strict furniture match (both empty = match)
-            if (cand->furnitureType != currentScene->furnitureType) {
+            if (furnitureDB.IsLoaded()) {
+                if (!furnitureDB.IsSceneCompatible(allowedFurnitureTypes, cand->furnitureType)) {
+                    return false;
+                }
+            } else if (!CaseInsensitiveEquals(cand->furnitureType, currentScene->furnitureType)) {
                 return false;
             }
 
-            if (!IsSexCompatible(cand)) {
+            if (!IsActorsCompatible(cand)) {
                 return false;
             }
 
@@ -196,9 +326,9 @@ namespace OStimNavigator {
                 if (action.type.empty()) continue;
                 std::string resolvedType = actionDB.ResolveActionType(action.type);
 
-                // Tier A: malemasturbation (actor=receiverPos), handjob (target=giverPos), blowjob (target=giverPos)
+                // Tier A: malemasturbation (self-action on giverPos), handjob (target=giverPos), blowjob (target=giverPos)
                 if (CaseInsensitiveEquals(resolvedType, "malemasturbation")) {
-                    if (action.actor == receiverPos || action.actor == -1) {
+                    if (action.actor == giverPos || action.target == giverPos || action.actor == -1) {
                         bestTier = std::min(bestTier, 0);
                     }
                 } else if (CaseInsensitiveEquals(resolvedType, "handjob") || CaseInsensitiveEquals(resolvedType, "blowjob")) {
@@ -232,6 +362,7 @@ namespace OStimNavigator {
         SceneData* bestCandidate = nullptr;
         int bestPriority = 999999;
         int bestGiverDist = 999999;
+        bool bestSameFurniture = false;
 
         // Pass 1: Tiered Cascade
         for (auto* candidate : allScenes) {
@@ -248,13 +379,16 @@ namespace OStimNavigator {
             int posDistance = giverDist + receiverDist;
 
             int priority = (posDistance * 2) + actionTier;
+            bool sameFurniture = CaseInsensitiveEquals(candidate->furnitureType, currentScene->furnitureType);
 
             bool isBetter = false;
             if (!bestCandidate) {
                 isBetter = true;
             } else if (priority < bestPriority) {
                 isBetter = true;
-            } else if (priority == bestPriority && giverDist < bestGiverDist) {
+            } else if (priority == bestPriority && sameFurniture != bestSameFurniture) {
+                isBetter = sameFurniture;
+            } else if (priority == bestPriority && sameFurniture == bestSameFurniture && giverDist < bestGiverDist) {
                 isBetter = true;
             }
 
@@ -262,6 +396,7 @@ namespace OStimNavigator {
                 bestCandidate = candidate;
                 bestPriority = priority;
                 bestGiverDist = giverDist;
+                bestSameFurniture = sameFurniture;
             }
         }
 
@@ -269,16 +404,20 @@ namespace OStimNavigator {
         if (!bestCandidate) {
             SKSE::log::info("PulloutSceneSearch: no candidate found in tiered cascade for '{}', running fallback pass", currentSceneId);
             int bestFallbackPosDist = 999999;
+            bool bestFallbackSameFurniture = false;
             for (auto* candidate : allScenes) {
                 if (!PassesHardFilters(candidate)) continue;
 
                 int candGiverTier = GetPositionTier(candidate->actors[giverPos].tags);
                 int candReceiverTier = GetPositionTier(candidate->actors[receiverPos].tags);
                 int posDistance = std::abs(currentGiverTier - candGiverTier) + std::abs(currentReceiverTier - candReceiverTier);
+                bool sameFurniture = CaseInsensitiveEquals(candidate->furnitureType, currentScene->furnitureType);
 
-                if (!bestCandidate || posDistance < bestFallbackPosDist) {
+                if (!bestCandidate || posDistance < bestFallbackPosDist ||
+                    (posDistance == bestFallbackPosDist && sameFurniture && !bestFallbackSameFurniture)) {
                     bestCandidate = candidate;
                     bestFallbackPosDist = posDistance;
+                    bestFallbackSameFurniture = sameFurniture;
                 }
             }
         }

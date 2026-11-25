@@ -13,6 +13,8 @@ namespace OStimNavigator {
         std::string intendedSex;                // "male", "female", or empty for any
         int animationIndex = -1;                // Animation index, -1 if not specified
         std::vector<std::string> tags;          // Actor tags
+        std::string type = "npc";               // Actor type ("npc", etc.)
+        std::unordered_set<std::string> requirements; // Explicit + action-inherited requirements
     };
     
     struct SceneActionData {
@@ -96,6 +98,11 @@ namespace OStimNavigator {
 
         // Find the filesystem path for a scene by ID (empty path if not found)
         std::filesystem::path FindSceneFilePath(const std::string& id) const;
+
+#ifdef OSTIMNAVIGATOR_STANDALONE_TESTS
+        void RegisterTestScene(const SceneData& scene);
+        void ClearTestScenes();
+#endif
 
     private:
         SceneDatabase() = default;

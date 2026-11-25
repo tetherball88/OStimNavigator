@@ -3,6 +3,7 @@
 #include "StringUtils.h"
 #include "JsonUtils.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -10,6 +11,7 @@ namespace OStimNavigator {
 
     void ActorPropertiesDatabase::LoadActorProperties() {
         m_properties.clear();
+        m_cache.clear();
         m_loaded = false;
 
         std::filesystem::path basePath = "Data/SKSE/Plugins/OStim/actor properties";
@@ -23,7 +25,11 @@ namespace OStimNavigator {
             true);  // recursive
 
         m_loaded = true;
-        SKSE::log::info("Loaded {} actor property files", loadedCount);
+        std::stable_sort(m_properties.begin(), m_properties.end(),
+            [](const ActorPropertyData& a, const ActorPropertyData& b) {
+                return a.priority > b.priority;
+            });
+        SKSE::log::info("Loaded {} actor property files ({} valid properties)", loadedCount, m_properties.size());
     }
 
     void ActorPropertiesDatabase::ParsePropertyFile(const std::filesystem::path& filePath) {
@@ -39,7 +45,18 @@ namespace OStimNavigator {
 
             ActorPropertyData data;
             ParseCondition(json, data);
+            if (data.conditionFormID != 0) {
+                RE::FormID maskedFormID = data.conditionFormID & 0x00FFFFFF;
+                data.conditionPerk = FormUtils::LookupForm<RE::BGSPerk>(maskedFormID, data.conditionPlugin);
+                if (!data.conditionPerk) {
+                    SKSE::log::debug("Skipping actor property {} - condition perk {}|{:08X} not found",
+                                     filePath.string(), data.conditionPlugin, maskedFormID);
+                    return;
+                }
+                data.priority = static_cast<int>(data.conditionPerk->data.level);
+            }
             ParseActorType(json, data);
+            ParseSex(json, data);
             ParseRequirements(json, data);
 
             if (IsValidPropertyData(data)) {
@@ -87,7 +104,8 @@ namespace OStimNavigator {
     }
 
     bool ActorPropertiesDatabase::IsValidPropertyData(const ActorPropertyData& data) const {
-        return data.conditionFormID != 0 || !data.requirements.empty() || !data.missingRequirements.empty();
+        return data.conditionFormID != 0 || !data.requirements.empty() || !data.missingRequirements.empty()
+            || !data.actorType.empty() || !data.sex.empty();
     }
 
     std::unordered_set<std::string> ActorPropertiesDatabase::GetActorRequirements(RE::Actor* actor) const {
@@ -107,9 +125,10 @@ namespace OStimNavigator {
 
         SKSE::log::trace("Evaluating actor properties for: {}", actor->GetName() ? actor->GetName() : "Unknown");
 
+        std::unordered_set<std::string> decidedKeys;
         for (const auto& property : m_properties) {
             if (EvaluateCondition(property, actor)) {
-                ApplyPropertyRequirements(property, requirements);
+                ApplyPropertyRequirements(property, requirements, decidedKeys);
             }
         }
 
@@ -121,40 +140,104 @@ namespace OStimNavigator {
         return requirements;
     }
 
+    std::string ActorPropertiesDatabase::GetActorType(RE::Actor* actor) const {
+        if (!actor) {
+            return "npc";
+        }
+        for (const auto& property : m_properties) {
+            if (!property.actorType.empty() && EvaluateCondition(property, actor)) {
+                return property.actorType;
+            }
+        }
+        return "npc";
+    }
+
+    bool ActorPropertiesDatabase::HasSchlongifiedFaction(RE::Actor* actor) const {
+        if (!actor) {
+            return false;
+        }
+        auto* schlongFaction = FormUtils::LookupForm<RE::TESFaction>(0xE9C, "OStim.esp");
+        return schlongFaction && actor->IsInFaction(schlongFaction);
+    }
+
+    std::string ActorPropertiesDatabase::GetEffectiveActorSex(RE::Actor* actor, bool hasSchlongOverride) const {
+        if (!actor) {
+            return "";
+        }
+
+        // First check explicit sex overrides from actor properties (priority order)
+        for (const auto& property : m_properties) {
+            if (!property.sex.empty() && EvaluateCondition(property, actor)) {
+                return property.sex;
+            }
+        }
+
+        auto* base = actor->GetActorBase();
+        bool isFemale = base && base->GetSex() == RE::SEX::kFemale;
+
+        auto* useSoSSexGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xE04, "OStim.esp");
+        auto* futaUseMaleGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xE48, "OStim.esp");
+
+        bool hasSchlong = hasSchlongOverride || HasSchlongifiedFaction(actor);
+        bool useSoSSex = useSoSSexGlobal && useSoSSexGlobal->value != 0.0f;
+        bool futaUseMaleRole = futaUseMaleGlobal && futaUseMaleGlobal->value != 0.0f;
+
+        if (isFemale && hasSchlong) {
+            if (useSoSSex) {
+                return "male";
+            }
+            if (futaUseMaleRole) {
+                return "agender";
+            }
+            return "female";
+        }
+
+        return isFemale ? "female" : "male";
+    }
+
+    void ActorPropertiesDatabase::ParseSex(const nlohmann::json& json, ActorPropertyData& data) {
+        if (json.contains("sex") && json["sex"].is_string()) {
+            data.sex = json["sex"].get<std::string>();
+            StringUtils::ToLower(data.sex);
+        }
+    }
+
     bool ActorPropertiesDatabase::EvaluateCondition(const ActorPropertyData& property, RE::Actor* actor) const {
         if (property.conditionFormID == 0) {
             return true;  // No condition means always true
         }
 
-        RE::FormID maskedFormID = property.conditionFormID & 0x00FFFFFF;
-        auto* perk = FormUtils::LookupForm<RE::BGSPerk>(maskedFormID, property.conditionPlugin);
-        
+        auto* perk = property.conditionPerk;
         if (!perk) {
-            SKSE::log::warn("  Perk not found: {}|{:08X}", property.conditionPlugin, maskedFormID);
-            return false;
+            RE::FormID maskedFormID = property.conditionFormID & 0x00FFFFFF;
+            perk = FormUtils::LookupForm<RE::BGSPerk>(maskedFormID, property.conditionPlugin);
+            if (!perk) {
+                return false;
+            }
         }
 
         if (!perk->perkConditions) {
-            SKSE::log::trace("  Perk found ({}|{:08X}) with no conditions - always true", 
-                property.conditionPlugin, maskedFormID);
             return true;
         }
 
         bool result = perk->perkConditions.IsTrue(actor, actor);
-        SKSE::log::trace("  Perk condition ({}|{:08X}) evaluated to: {}", 
-            property.conditionPlugin, maskedFormID, result);
         return result;
     }
 
-    void ActorPropertiesDatabase::ApplyPropertyRequirements(const ActorPropertyData& property, 
-                                                            std::unordered_set<std::string>& requirements) const {
+    void ActorPropertiesDatabase::ApplyPropertyRequirements(const ActorPropertyData& property,
+                                                            std::unordered_set<std::string>& requirements,
+                                                            std::unordered_set<std::string>& decidedKeys) const {
+        // Properties are evaluated in descending priority order; first matching rule wins per key.
         for (const auto& req : property.requirements) {
-            requirements.insert(req);
-            SKSE::log::trace("  Adding requirement: {}", req);
+            if (decidedKeys.insert(req).second) {
+                requirements.insert(req);
+                SKSE::log::trace("  Adding requirement: {}", req);
+            }
         }
         for (const auto& req : property.missingRequirements) {
-            requirements.erase(req);
-            SKSE::log::trace("  Removing requirement: {}", req);
+            if (decidedKeys.insert(req).second) {
+                SKSE::log::trace("  Locking missing requirement: {}", req);
+            }
         }
     }
 

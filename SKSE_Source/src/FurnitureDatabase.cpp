@@ -31,6 +31,18 @@ namespace OStimNavigator {
         }
 
         SKSE::log::info("Loading furniture types...");
+
+        m_furnitureTypes.clear();
+        m_loaded = false;
+
+        // OStim registers a synthetic "none" base furniture type before loading JSONs
+        // (e.g. bed.json has supertype "none", while chair.json does not)
+        FurnitureTypeData noneType;
+        noneType.id = "none";
+        noneType.name = "None";
+        noneType.priority = 0;
+        noneType.listIndividually = false;
+        m_furnitureTypes["none"] = noneType;
         
         std::filesystem::path furnitureTypesPath = "Data/SKSE/Plugins/OStim/furniture types";
         
@@ -82,21 +94,28 @@ namespace OStimNavigator {
                 StringUtils::ToLower(furnitureType.supertypeID);
             }
 
-            // Parse faction object
-            if (j.contains("faction") && j["faction"].is_object()) {
-                auto& factionObj = j["faction"];
+            // Parse faction object or array of faction objects
+            auto parseFactionObj = [&furnitureType](const nlohmann::json& factionObj) {
+                if (!factionObj.is_object()) return;
                 std::string mod;
                 std::string formid;
-                
                 if (factionObj.contains("mod") && factionObj["mod"].is_string()) {
                     mod = factionObj["mod"].get<std::string>();
                 }
                 if (factionObj.contains("formid") && factionObj["formid"].is_string()) {
                     formid = factionObj["formid"].get<std::string>();
                 }
-                
                 if (!mod.empty() && !formid.empty()) {
                     furnitureType.factionIDs.push_back(mod + "|" + formid);
+                }
+            };
+            if (j.contains("faction")) {
+                if (j["faction"].is_object()) {
+                    parseFactionObj(j["faction"]);
+                } else if (j["faction"].is_array()) {
+                    for (const auto& factionObj : j["faction"]) {
+                        parseFactionObj(factionObj);
+                    }
                 }
             }
 
@@ -267,30 +286,35 @@ namespace OStimNavigator {
     void FurnitureDatabase::ResolveFactions() {
         // First pass: resolve factions from own factionIDs
         for (auto& [id, furnitureType] : m_furnitureTypes) {
-            if (furnitureType.factionIDs.empty()) {
-                continue;
-            }
-            const auto& factionIDStr = furnitureType.factionIDs.front();
-            uint32_t factionFormID = 0;
-            std::string pluginName;
-            if (!FormUtils::ParsePluginFormID(factionIDStr, pluginName, factionFormID)) {
-                SKSE::log::warn("Furniture type '{}': invalid faction format '{}'", id, factionIDStr);
-                continue;
-            }
-            furnitureType.faction = FormUtils::LookupForm<RE::TESFaction>(factionFormID, pluginName);
-            if (!furnitureType.faction) {
-                SKSE::log::warn("Furniture type '{}': could not resolve faction '{}'", id, factionIDStr);
+            furnitureType.factions.clear();
+            furnitureType.faction = nullptr;
+            for (const auto& factionIDStr : furnitureType.factionIDs) {
+                uint32_t factionFormID = 0;
+                std::string pluginName;
+                if (!FormUtils::ParsePluginFormID(factionIDStr, pluginName, factionFormID)) {
+                    SKSE::log::warn("Furniture type '{}': invalid faction format '{}'", id, factionIDStr);
+                    continue;
+                }
+                if (auto* resolved = FormUtils::LookupForm<RE::TESFaction>(factionFormID, pluginName)) {
+                    furnitureType.factions.push_back(resolved);
+                    if (!furnitureType.faction) {
+                        furnitureType.faction = resolved;
+                    }
+                } else {
+                    SKSE::log::warn("Furniture type '{}': could not resolve faction '{}'", id, factionIDStr);
+                }
             }
         }
 
-        // Second pass: inherit faction from supertype chain (e.g. doublebed inherits from bed)
+        // Second pass: inherit factions from supertype chain (e.g. doublebed inherits from bed)
         for (auto& [id, furnitureType] : m_furnitureTypes) {
-            if (furnitureType.faction) {
+            if (!furnitureType.factions.empty()) {
                 continue;
             }
             const FurnitureTypeData* parent = furnitureType.supertype;
             while (parent) {
-                if (parent->faction) {
+                if (!parent->factions.empty()) {
+                    furnitureType.factions = parent->factions;
                     furnitureType.faction = parent->faction;
                     break;
                 }
@@ -328,11 +352,20 @@ namespace OStimNavigator {
 
         const FurnitureTypeData* best = nullptr;
         for (const auto& [furnitureID, furnitureData] : m_furnitureTypes) {
-            if (furnitureData.faction && actor->IsInFaction(furnitureData.faction)) {
-                return furnitureData.id; 
+            bool inFaction = furnitureData.faction && actor->IsInFaction(furnitureData.faction);
+            if (!inFaction) {
+                for (RE::TESFaction* f : furnitureData.factions) {
+                    if (f && actor->IsInFaction(f)) {
+                        inFaction = true;
+                        break;
+                    }
+                }
+            }
+            if (inFaction && (!best || furnitureData.priority > best->priority)) {
+                best = &furnitureData;
             }
         }
-        return "";
+        return best ? best->id : "";
     }
 
     std::unordered_set<std::string> FurnitureDatabase::GetFurnitureTypesFromActor(RE::Actor* actor) {
@@ -340,7 +373,16 @@ namespace OStimNavigator {
         if (!actor) return furnitureTypes;
 
         for (const auto& [furnitureID, furnitureData] : m_furnitureTypes) {
-            if (furnitureData.faction && actor->IsInFaction(furnitureData.faction)) {
+            bool inFaction = furnitureData.faction && actor->IsInFaction(furnitureData.faction);
+            if (!inFaction) {
+                for (RE::TESFaction* f : furnitureData.factions) {
+                    if (f && actor->IsInFaction(f)) {
+                        inFaction = true;
+                        break;
+                    }
+                }
+            }
+            if (inFaction) {
                 AddSuperTypes(furnitureTypes, &furnitureData);
             }
         }
@@ -351,6 +393,7 @@ namespace OStimNavigator {
         std::unordered_set<std::string> furnitureTypes;
         std::string idLower = StringUtils::ToLowerCopy(id);
         if (idLower.empty() || idLower == "floor" || idLower == "none") {
+            furnitureTypes.insert("none");
             return furnitureTypes;
         }
 
@@ -370,20 +413,15 @@ namespace OStimNavigator {
 
     bool FurnitureDatabase::IsSceneCompatible(const std::unordered_set<std::string>& threadFurnitureTypes, const std::string& sceneFurniture) {
         std::string sceneFurnitureLower = StringUtils::ToLowerCopy(sceneFurniture);
+        if (sceneFurnitureLower.empty() || sceneFurnitureLower == "floor") {
+            sceneFurnitureLower = "none";
+        }
 
         if (threadFurnitureTypes.empty()) {
-            bool compatible = sceneFurnitureLower.empty();
-            return compatible;
+            return sceneFurnitureLower == "none";
         }
 
-        if (sceneFurnitureLower.empty()) {
-            bool hasBed = std::any_of(threadFurnitureTypes.begin(), threadFurnitureTypes.end(),
-                [](const auto& type) { return type.find("bed") != std::string::npos; });
-            return hasBed;
-        }
-
-        bool compatible = threadFurnitureTypes.find(sceneFurnitureLower) != threadFurnitureTypes.end();
-        return compatible;
+        return threadFurnitureTypes.find(sceneFurnitureLower) != threadFurnitureTypes.end();
     }
 
     std::vector<std::string> FurnitureDatabase::GetAllFurnitureTypeIDs() const {

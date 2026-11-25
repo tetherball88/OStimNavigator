@@ -17,7 +17,8 @@ namespace OStimNavigator {
         int priority = 0;                       // Priority for matching
         bool listIndividually = false;          // Whether to list separately
         std::vector<std::string> factionIDs;    // Faction form IDs (hex strings like "0x000801")
-        RE::TESFaction* faction = nullptr;      // Resolved faction (resolved after loading)
+        RE::TESFaction* faction = nullptr;      // Primary resolved faction (resolved after loading)
+        std::vector<RE::TESFaction*> factions;  // All resolved factions (own or inherited)
         std::function<bool(RE::TESObjectREFR*)> condition = [](RE::TESObjectREFR*) { return false; };
         uint32_t sceneCount = 0;                // Number of scenes with at least one sexual action using this furniture type
     };

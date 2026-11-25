@@ -16,6 +16,12 @@ namespace OStimNavigator {
     // Forward declaration
     struct SceneActionData;
     
+    struct ActionTagData {
+        std::unordered_set<std::string> actorRequirements;
+        std::unordered_set<std::string> targetRequirements;
+        std::unordered_set<std::string> performerRequirements;
+    };
+
     struct ActionData {
         std::string type;                               // Main action type (e.g., "vaginalsex")
         std::vector<std::string> aliases;               // Aliases (e.g., "sex")
@@ -83,16 +89,22 @@ namespace OStimNavigator {
         ActionDatabase(const ActionDatabase&) = delete;
         ActionDatabase& operator=(const ActionDatabase&) = delete;
 
+        void LoadActionTags();
+        void ParseActionTagFile(const std::filesystem::path& filePath);
         void ParseActionFile(const std::filesystem::path& filePath);
         void ParseAliases(const nlohmann::basic_json<>& j, ActionData& action);
         void ParseTags(const nlohmann::basic_json<>& j, ActionData& action);
-        void ParseRoleRequirements(const nlohmann::basic_json<>& j, ActionData& action);
+        void ParseRoleRequirements(const nlohmann::basic_json<>& j,
+                                   std::unordered_set<std::string>& actorReqs,
+                                   std::unordered_set<std::string>& targetReqs,
+                                   std::unordered_set<std::string>& performerReqs);
         void ParseJsonStringArray(const nlohmann::basic_json<>& j, const char* key, 
                                   std::function<void(const std::string&)> callback);
         std::unordered_set<std::string> ParseActorRequirements(const nlohmann::basic_json<>& actorJson);
         const ActionData* FindAction(const std::string& typeOrAlias) const;
 
         std::unordered_map<std::string, ActionData> m_actions;      // type -> ActionData
+        std::unordered_map<std::string, ActionTagData> m_actionTags; // tag -> role requirements
         std::unordered_map<std::string, std::string> m_aliases;     // alias -> type
         std::unordered_set<std::string> m_allTags;
         std::unordered_map<std::string, std::unordered_set<std::string>> m_tagBuckets; // tag -> set of action types

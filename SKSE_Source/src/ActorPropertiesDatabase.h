@@ -12,7 +12,10 @@ namespace OStimNavigator {
     struct ActorPropertyData {
         RE::FormID conditionFormID = 0;
         std::string conditionPlugin;
+        RE::BGSPerk* conditionPerk = nullptr;
+        int priority = 0;
         std::string actorType;
+        std::string sex;
         std::unordered_set<std::string> requirements;
         std::unordered_set<std::string> missingRequirements;  // Requirements set to false
     };
@@ -29,6 +32,15 @@ namespace OStimNavigator {
 
         // Get requirements for a specific actor based on perks/conditions
         std::unordered_set<std::string> GetActorRequirements(RE::Actor* actor) const;
+
+        // Get OStim actor type (first matching rule in priority order, defaults to "npc")
+        std::string GetActorType(RE::Actor* actor) const;
+
+        // Get effective OStim actor sex ("male", "female", "agender", or property override)
+        std::string GetEffectiveActorSex(RE::Actor* actor, bool hasSchlongOverride = false) const;
+
+        // Returns true if the actor is currently in OStim's temporary schlongified faction
+        bool HasSchlongifiedFaction(RE::Actor* actor) const;
         
         // Clear the evaluation cache (call when needed, e.g., when actors change)
         void ClearCache() const { m_cache.clear(); }
@@ -42,10 +54,13 @@ namespace OStimNavigator {
         void ParsePropertyFile(const std::filesystem::path& filePath);
         void ParseCondition(const nlohmann::json& json, ActorPropertyData& data);
         void ParseActorType(const nlohmann::json& json, ActorPropertyData& data);
+        void ParseSex(const nlohmann::json& json, ActorPropertyData& data);
         void ParseRequirements(const nlohmann::json& json, ActorPropertyData& data);
         bool IsValidPropertyData(const ActorPropertyData& data) const;
         bool EvaluateCondition(const ActorPropertyData& property, RE::Actor* actor) const;
-        void ApplyPropertyRequirements(const ActorPropertyData& property, std::unordered_set<std::string>& requirements) const;
+        void ApplyPropertyRequirements(const ActorPropertyData& property,
+                                       std::unordered_set<std::string>& requirements,
+                                       std::unordered_set<std::string>& decidedKeys) const;
 
         std::vector<ActorPropertyData> m_properties;
         bool m_loaded = false;
