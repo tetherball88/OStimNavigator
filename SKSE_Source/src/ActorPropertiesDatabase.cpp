@@ -121,6 +121,39 @@ namespace OStimNavigator {
         return requirements;
     }
 
+    std::string ActorPropertiesDatabase::GetActorType(RE::Actor* actor) const {
+        if (!actor) {
+            return "npc";
+        }
+
+        RE::FormID actorFormID = actor->GetFormID();
+        auto cacheIt = m_typeCache.find(actorFormID);
+        if (cacheIt != m_typeCache.end()) {
+            return cacheIt->second;
+        }
+
+        // Mirrors OStim's ActorPropertyTable
+        std::string type;
+        int bestLevel = -1;
+        for (const auto& property : m_properties) {
+            if (property.actorType.empty() || property.conditionFormID == 0) {
+                continue;
+            }
+            auto* perk = FormUtils::LookupForm<RE::BGSPerk>(property.conditionFormID & 0x00FFFFFF, property.conditionPlugin);
+            if (!perk) {
+                continue;
+            }
+            int level = static_cast<int>(perk->data.level);
+            if (level > bestLevel && EvaluateCondition(property, actor)) {
+                type = property.actorType;
+                bestLevel = level;
+            }
+        }
+
+        m_typeCache[actorFormID] = type;
+        return type;
+    }
+
     bool ActorPropertiesDatabase::EvaluateCondition(const ActorPropertyData& property, RE::Actor* actor) const {
         if (property.conditionFormID == 0) {
             return true;  // No condition means always true

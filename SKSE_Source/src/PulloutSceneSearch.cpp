@@ -141,6 +141,10 @@ namespace OStimNavigator {
                         return false;
                     }
                 }
+                // Slot actor type compatibility
+                if (currentScene->actors[i].type != cand->actors[i].type) {
+                    return false;
+                }
             }
             return true;
         };

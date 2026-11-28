@@ -11,6 +11,7 @@ namespace OStimNavigator {
     
     struct ActorData {
         std::string intendedSex;                // "male", "female", or empty for any
+        std::string type = "npc";               // OStim actor type (lowercase), "npc" unless set by the scene json
         int animationIndex = -1;                // Animation index, -1 if not specified
         std::vector<std::string> tags;          // Actor tags
     };
