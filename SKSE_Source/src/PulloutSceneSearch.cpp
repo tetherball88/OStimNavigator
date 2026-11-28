@@ -1,12 +1,15 @@
 #include "PulloutSceneSearch.h"
 #include "SceneDatabase.h"
+#include "SceneRagDatabase.h"
 #include "ActionDatabase.h"
 #include "ActorPropertiesDatabase.h"
 #include "FurnitureDatabase.h"
 #include "SceneSimilarity.h"
+#include "SkyrimNetIntegration.h"
 #include "OStimIntegration.h"
 #include <algorithm>
 #include <cctype>
+#include <random>
 #include <unordered_set>
 #include <vector>
 #include <cmath>
@@ -76,6 +79,16 @@ namespace OStimNavigator {
     }
 
     std::string PulloutSceneSearch::FindPulloutScene(const std::string& currentSceneId, uint32_t threadId, int giverPos, int receiverPos) {
+        return FindPulloutSceneRAG(currentSceneId, threadId, giverPos, receiverPos, nullptr, 0);
+    }
+
+    std::string PulloutSceneSearch::FindPulloutSceneRAG(
+        const std::string& currentSceneId,
+        uint32_t threadId,
+        int giverPos,
+        int receiverPos,
+        const float* queryVector,
+        uint32_t queryDim) {
         if (currentSceneId.empty()) return "";
 
         auto* currentScene = SceneDatabase::GetSingleton().GetSceneByID(currentSceneId);
@@ -189,9 +202,8 @@ namespace OStimNavigator {
                         if (hasSchlong) {
                             liveSlots[i].reqs.insert("penis");
                         }
-                        bool hasPenis = hasSchlong || (liveSlots[i].reqs.count("penis") > 0);
                         liveSlots[i].actorType = propsDB.GetActorType(a);
-                        liveSlots[i].effectiveSex = propsDB.GetEffectiveActorSex(a, hasPenis);
+                        liveSlots[i].effectiveSex = propsDB.GetEffectiveActorSex(a, hasSchlong);
                     } else if (auto* base = a->GetActorBase()) {
                         liveSlots[i].effectiveSex = (base->GetSex() == RE::SEXES::kFemale) ? "female" : "male";
                     }
@@ -221,7 +233,8 @@ namespace OStimNavigator {
                     if (!unrestricted) {
                         if (intendedSexOnly) {
                             std::string candSex = GetActorEffectiveOrInferredSex(cand->actors[i]);
-                            if (!candSex.empty() && liveSlots[i].effectiveSex != "agender" &&
+                            if (!candSex.empty() && candSex != "any" && candSex != "agender" &&
+                                liveSlots[i].effectiveSex != "agender" &&
                                 !CaseInsensitiveEquals(candSex, liveSlots[i].effectiveSex)) {
                                 return false;
                             }
@@ -289,11 +302,15 @@ namespace OStimNavigator {
         };
 
         // Helper: Hard filters
+        const bool allowSpawnedFurniture = SkyrimNetIntegration::GetSingleton().IsOStimNetSpawnedFurnitureAllowed();
         auto PassesHardFilters = [&](const SceneData* cand) -> bool {
             if (!cand) return false;
             if (cand->id == currentScene->id) return false;
             if (cand->isTransition) return false;
-            if (cand->noRandomSelection) return false;
+            const bool blockedByNonRandom = cand->isSpawnedFurniture
+                ? !allowSpawnedFurniture
+                : cand->noRandomSelection;
+            if (blockedByNonRandom) return false;
 
             if (cand->actorCount != currentScene->actorCount ||
                 cand->actors.size() != currentScene->actors.size()) {
@@ -326,13 +343,21 @@ namespace OStimNavigator {
                 if (action.type.empty()) continue;
                 std::string resolvedType = actionDB.ResolveActionType(action.type);
 
-                // Tier A: malemasturbation (self-action on giverPos), handjob (target=giverPos), blowjob (target=giverPos)
+                // Tier A: malemasturbation (self-action on giverPos), handjob/blowjob (target=giverPos),
+                // or explicit external ejaculation actions (facial, cumonchest, cumonbutt, cumonvulva).
                 if (CaseInsensitiveEquals(resolvedType, "malemasturbation")) {
                     if (action.actor == giverPos || action.target == giverPos || action.actor == -1) {
                         bestTier = std::min(bestTier, 0);
                     }
                 } else if (CaseInsensitiveEquals(resolvedType, "handjob") || CaseInsensitiveEquals(resolvedType, "blowjob")) {
                     if (action.target == giverPos || action.target == -1) {
+                        bestTier = std::min(bestTier, 0);
+                    }
+                } else if (CaseInsensitiveEquals(resolvedType, "facial") ||
+                           CaseInsensitiveEquals(resolvedType, "cumonchest") ||
+                           CaseInsensitiveEquals(resolvedType, "cumonbutt") ||
+                           CaseInsensitiveEquals(resolvedType, "cumonvulva")) {
+                    if (action.actor == giverPos || action.target == receiverPos || action.actor == -1) {
                         bestTier = std::min(bestTier, 0);
                     }
                 }
@@ -358,13 +383,26 @@ namespace OStimNavigator {
             return (bestTier <= 3) ? bestTier : -1;
         };
 
-        const auto& allScenes = SceneDatabase::GetSingleton().GetScenesByActorCount(currentScene->actorCount);
-        SceneData* bestCandidate = nullptr;
-        int bestPriority = 999999;
-        int bestGiverDist = 999999;
-        bool bestSameFurniture = false;
+        auto& ragDB = SceneRagDatabase::GetSingleton();
+        std::vector<float> normQuery;
+        if (queryVector && queryDim > 0) {
+            if (!ragDB.ProjectQueryVector(queryVector, queryDim, normQuery)) {
+                normQuery.assign(queryVector, queryVector + queryDim);
+                SceneRagDatabase::NormalizeL2(normQuery);
+            }
+        }
 
-        // Pass 1: Tiered Cascade
+        const auto& allScenes = SceneDatabase::GetSingleton().GetScenesByActorCount(currentScene->actorCount);
+
+        struct ScoredPullout {
+            SceneData* scene = nullptr;
+            int priority = 999999;
+            bool sameFurniture = false;
+            float tieScore = 0.0f;
+        };
+        std::vector<ScoredPullout> tieredCandidates;
+
+        // Pass 1: Tiered Cascade + Climax-Stage / RAG / Variety Scoring
         for (auto* candidate : allScenes) {
             if (!PassesHardFilters(candidate)) continue;
 
@@ -381,23 +419,58 @@ namespace OStimNavigator {
             int priority = (posDistance * 2) + actionTier;
             bool sameFurniture = CaseInsensitiveEquals(candidate->furnitureType, currentScene->furnitureType);
 
-            bool isBetter = false;
-            if (!bestCandidate) {
-                isBetter = true;
-            } else if (priority < bestPriority) {
-                isBetter = true;
-            } else if (priority == bestPriority && sameFurniture != bestSameFurniture) {
-                isBetter = sameFurniture;
-            } else if (priority == bestPriority && sameFurniture == bestSameFurniture && giverDist < bestGiverDist) {
-                isBetter = true;
+            float tieScore = -0.02f * static_cast<float>(giverDist);
+            // External climax-stage (-5 / cumshot) animations have zero intercourse here and are ideal pullout targets.
+            if (ragDB.IsClimaxStage(candidate->id)) {
+                tieScore += 0.08f;
+            }
+            if (!normQuery.empty()) {
+                std::vector<float> candVec;
+                if (ragDB.CopyCenteredSceneEmbedding(candidate->id, candVec) && candVec.size() == normQuery.size()) {
+                    tieScore += 0.25f * SceneRagDatabase::DotProduct(normQuery.data(), candVec.data(), normQuery.size());
+                }
+            }
+            tieScore -= ragDB.ComputeSessionNoveltyPenalty(candidate->id);
+
+            tieredCandidates.push_back(ScoredPullout{candidate, priority, sameFurniture, tieScore});
+        }
+
+        SceneData* bestCandidate = nullptr;
+        int chosenPriority = -1;
+        float chosenTieScore = 0.0f;
+        size_t chosenBandSize = 0;
+        if (!tieredCandidates.empty()) {
+            std::sort(tieredCandidates.begin(), tieredCandidates.end(),
+                [](const ScoredPullout& a, const ScoredPullout& b) {
+                    if (a.priority != b.priority) return a.priority < b.priority;
+                    if (a.sameFurniture != b.sameFurniture) return a.sameFurniture > b.sameFurniture;
+                    if (a.tieScore != b.tieScore) return a.tieScore > b.tieScore;
+                    return a.scene->id < b.scene->id;
+                });
+
+            // Rotate among up to 3 close candidates sharing the winning priority & furniture match.
+            const auto& top = tieredCandidates[0];
+            std::vector<size_t> band;
+            for (size_t i = 0; i < tieredCandidates.size() && band.size() < 3; ++i) {
+                if (tieredCandidates[i].priority == top.priority &&
+                    tieredCandidates[i].sameFurniture == top.sameFurniture &&
+                    tieredCandidates[i].tieScore >= top.tieScore - 0.045f) {
+                    band.push_back(i);
+                } else {
+                    break;
+                }
             }
 
-            if (isBetter) {
-                bestCandidate = candidate;
-                bestPriority = priority;
-                bestGiverDist = giverDist;
-                bestSameFurniture = sameFurniture;
+            size_t chosen = 0;
+            if (band.size() > 1) {
+                thread_local std::mt19937 s_rng{std::random_device{}()};
+                std::uniform_int_distribution<size_t> dist(0, band.size() - 1);
+                chosen = band[dist(s_rng)];
             }
+            bestCandidate = tieredCandidates[chosen].scene;
+            chosenPriority = tieredCandidates[chosen].priority;
+            chosenTieScore = tieredCandidates[chosen].tieScore;
+            chosenBandSize = band.size();
         }
 
         // Pass 2: Last-resort fallback pass
@@ -423,8 +496,13 @@ namespace OStimNavigator {
         }
 
         if (bestCandidate) {
-            SKSE::log::info("PulloutSceneSearch: selected '{}' for current scene '{}' (giverPos={}, receiverPos={})",
-                bestCandidate->id, currentSceneId, giverPos, receiverPos);
+            ragDB.RecordSceneSelection(bestCandidate->id);
+            SKSE::log::info(
+                "PulloutSceneSearch: selected '{}' for current scene '{}' (giverPos={}, receiverPos={}, "
+                "priority={}, climaxStage={}, tieScore={:+.3f}, candidates={}, band={})",
+                bestCandidate->id, currentSceneId, giverPos, receiverPos,
+                chosenPriority, ragDB.IsClimaxStage(bestCandidate->id), chosenTieScore,
+                tieredCandidates.size(), chosenBandSize);
             return bestCandidate->id;
         }
 

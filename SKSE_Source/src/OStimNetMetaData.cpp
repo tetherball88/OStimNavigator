@@ -3,6 +3,7 @@
 #include "SceneDescriptionData.h"
 #include "JsonUtils.h"
 #include "SceneDatabase.h"
+#include "SceneRagDatabase.h"
 #include "StringUtils.h"
 #include <fstream>
 #include <nlohmann/json.hpp>
@@ -186,6 +187,7 @@ namespace OStimNavigator {
             }
 
             it->second.description = description;
+            SceneRagDatabase::GetSingleton().RefreshScene(id);
             SKSE::log::info("Saved animation description for '{}' to: {}", sceneId, filePath.string());
             return true;
         }
@@ -237,6 +239,7 @@ namespace OStimNavigator {
 
         // Update the in-memory cache.
         m_descriptions[id] = AnimationDescriptionEntry{description, filePath, sceneId};
+        SceneRagDatabase::GetSingleton().RefreshScene(id);
 
         SKSE::log::info("Saved animation description for '{}' to: {}", sceneId, filePath.string());
         return true;
@@ -257,6 +260,7 @@ namespace OStimNavigator {
                 sceneId
             };
         }
+        SceneRagDatabase::GetSingleton().RefreshScene(id);
     }
 
     // ─── scene meta ────────────────────────────────────────────────────────────
@@ -511,6 +515,7 @@ namespace OStimNavigator {
             // ── game thread: update in-memory cache + fire callback ──────────
             SKSE::GetTaskInterface()->AddTask([this, id, description, filePath, originalKey, onComplete]() {
                 m_descriptions[id] = AnimationDescriptionEntry{description, filePath, originalKey};
+                SceneRagDatabase::GetSingleton().RefreshScene(id);
                 if (onComplete) onComplete(true);
             });
         }).detach();
@@ -580,6 +585,7 @@ namespace OStimNavigator {
             // ── game thread: update in-memory cache + fire callback ──────────
             SKSE::GetTaskInterface()->AddTask([this, id, meta, onComplete]() {
                 m_sceneMeta[id] = meta;
+                SceneRagDatabase::GetSingleton().RefreshScene(id);
                 if (onComplete) onComplete(true);
             });
         }).detach();

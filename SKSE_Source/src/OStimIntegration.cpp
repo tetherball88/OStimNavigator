@@ -60,6 +60,9 @@ namespace OStimNavigator {
 
     RE::Actor* OStimIntegration::GetActorFromThread(uint32_t threadID, uint32_t actorIndex) const
     {
+        if (threadID == UINT32_MAX) {
+            return nullptr;
+        }
         if (!m_threadInterface) {
             SKSE::log::warn("OStimIntegration::GetActorFromThread: Thread interface not available.");
             return nullptr;

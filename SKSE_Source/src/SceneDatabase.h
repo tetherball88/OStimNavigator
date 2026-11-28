@@ -41,6 +41,7 @@ namespace OStimNavigator {
         bool isTransition = false;              // Is this a transition scene
         std::string destination;                // Transition destination (if transition)
         bool noRandomSelection = false;         // If true, not suitable for auto mode
+        bool isSpawnedFurniture = false;        // True if scene belongs to a Spawned Furniture hub/folder
         bool isIntroOrIdle = false;             // True if scene tags include "intro" or "idle"
         int phaseRank = -1;                     // Highest action phaseRank in scene (1=Foreplay, 2=Oral, 3=Sex, -1=None)
         std::vector<std::string> positions;     // Pre-resolved canonical position names (excluding "idle")

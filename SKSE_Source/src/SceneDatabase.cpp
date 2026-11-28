@@ -4,12 +4,63 @@
 #include "OStimNetMetaData.h"
 #include "SceneDescriptionData.h"
 #include "SceneFilter.h"
+#include "SceneRagDatabase.h"
 #include "StringUtils.h"
 #include "JsonUtils.h"
 #include <chrono>
 #include <fstream>
 
 namespace OStimNavigator {
+
+    namespace {
+        bool IsSpawnedFurnitureHubId(std::string_view navId) {
+            if (navId.empty()) return false;
+            std::string lower(navId);
+            StringUtils::ToLower(lower);
+            return lower.find("spawned_furniture") != std::string::npos ||
+                   lower.find("_sf_") != std::string::npos ||
+                   (lower.size() >= 3 && lower.compare(lower.size() - 3, 3, "_sf") == 0);
+        }
+
+        bool DetectSpawnedFurniture(
+            const nlohmann::ordered_json& j,
+            const std::filesystem::path& filePath,
+            const SceneData& scene) {
+            for (const auto& part : filePath) {
+                std::string seg = StringUtils::ToLowerCopy(part.string());
+                if (seg == "spawned furniture" || seg == "spawned_furniture") {
+                    return true;
+                }
+            }
+            for (const auto& tag : scene.tags) {
+                if (tag == "spawnedfurniture" || tag == "spawned_furniture") {
+                    return true;
+                }
+            }
+            if (j.contains("origin") && j["origin"].is_string() &&
+                IsSpawnedFurnitureHubId(j["origin"].get_ref<const std::string&>())) {
+                return true;
+            }
+            if (j.contains("destination") && j["destination"].is_string() &&
+                IsSpawnedFurnitureHubId(j["destination"].get_ref<const std::string&>())) {
+                return true;
+            }
+            if (j.contains("navigations") && j["navigations"].is_array()) {
+                for (const auto& nav : j["navigations"]) {
+                    if (!nav.is_object()) continue;
+                    if (nav.contains("origin") && nav["origin"].is_string() &&
+                        IsSpawnedFurnitureHubId(nav["origin"].get_ref<const std::string&>())) {
+                        return true;
+                    }
+                    if (nav.contains("destination") && nav["destination"].is_string() &&
+                        IsSpawnedFurnitureHubId(nav["destination"].get_ref<const std::string&>())) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
 
     void SceneDatabase::LoadScenes() {
         if (m_loaded) {
@@ -37,8 +88,11 @@ namespace OStimNavigator {
 
         auto t1 = std::chrono::steady_clock::now();
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
-        
-        SKSE::log::info("Loaded {} scenes in {} ms", m_scenes.size(), ms);
+        size_t spawnedFurnCount = 0;
+        for (const auto& [_, sc] : m_scenes) {
+            if (sc.isSpawnedFurniture) ++spawnedFurnCount;
+        }
+        SKSE::log::info("Loaded {} scenes ({} spawned-furniture) in {} ms", m_scenes.size(), spawnedFurnCount, ms);
 
         // ── Unknown tag audit ────────────────────────────────────────────────
         // Actor tags not in kActorTagSuggestions
@@ -228,6 +282,7 @@ namespace OStimNavigator {
         }
         RebuildActorCountIndex();
         SceneFilter::InvalidateCache();
+        SceneRagDatabase::GetSingleton().RefreshScene(lowerID);
         SKSE::log::info("SceneDatabase::ReloadScene: refreshed '{}' from {}", id, filePath.string());
     }
 
@@ -372,17 +427,19 @@ namespace OStimNavigator {
             }
 
             // Collect positions and intro/idle flag from final scene tags (after OStimNet injection)
+            scene.isSpawnedFurniture = DetectSpawnedFurniture(j, filePath, scene);
             FinalizeSceneMetadata(scene);
 
             // Increment the scene count on the matched furniture type if this scene has
-            // at least one sexual action. Scenes with no furniture requirement also work on beds.
+            // at least one sexual action. Scenes with no furniture requirement (excluding Spawned Furniture)
+            // also work on beds.
             {
                 bool hasSexualAction = std::any_of(scene.actions.begin(), scene.actions.end(),
                     [](const SceneActionData& a) { return kSexualActionTypes.count(a.type) > 0; });
                 if (hasSexualAction) {
                     if (!scene.furnitureType.empty()) {
                         FurnitureDatabase::GetSingleton().IncrementSceneCount(scene.furnitureType);
-                    } else {
+                    } else if (!scene.isSpawnedFurniture) {
                         FurnitureDatabase::GetSingleton().IncrementSceneCount("bed");
                     }
                 }
@@ -583,11 +640,13 @@ namespace OStimNavigator {
             // already applied during the initial LoadScenes() pass and must not run
             // again during a hot-reload triggered by a user edit.
 
+            scene.isSpawnedFurniture = DetectSpawnedFurniture(j, filePath, scene);
             FinalizeSceneMetadata(scene);
 
             m_scenes[lowerID] = std::move(scene);
             RebuildActorCountIndex();
             SceneFilter::InvalidateCache();
+            SceneRagDatabase::GetSingleton().RefreshScene(lowerID);
             SKSE::log::info("SceneDatabase::ReloadSceneFromContent: refreshed '{}'", id);
         } catch (const std::exception& e) {
             SKSE::log::error("SceneDatabase::ReloadSceneFromContent: parse failed for '{}': {}", id, e.what());

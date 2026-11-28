@@ -4,6 +4,7 @@
 #include "ActorPropertiesDatabase.h"
 #include "FurnitureDatabase.h"
 #include "SceneSimilarity.h"
+#include "SkyrimNetIntegration.h"
 #include "StringUtils.h"
 #include <algorithm>
 
@@ -26,6 +27,7 @@ namespace OStimNavigator {
             std::unordered_set<std::string> furnitureTypes;
             bool useIntendedSex = true;
             bool validateRequirements = true;
+            bool allowSpawnedFurniture = false;
             std::string setupKey;
         };
 
@@ -79,14 +81,14 @@ namespace OStimNavigator {
                 if (hasSchlongFaction) {
                     info.reqs.insert("penis");
                 }
-                info.hasPenis = hasSchlongFaction || (info.reqs.find("penis") != info.reqs.end());
-            } else {
-                info.hasPenis = info.isMale || hasSchlongFaction;
             }
+            // Note: OStimNPC.json grants "penis": true to all humanoid NPCs (for strap-ons when
+            // intendedSexOnly is off), so real schlong status must come from HasSchlongifiedFaction.
+            info.hasPenis = propsDB.IsLoaded() ? hasSchlongFaction : info.isMale;
 
             if (propsDB.IsLoaded()) {
                 info.actorType = propsDB.GetActorType(actor);
-                info.effectiveSex = propsDB.GetEffectiveActorSex(actor, info.hasPenis);
+                info.effectiveSex = propsDB.GetEffectiveActorSex(actor, hasSchlongFaction);
             } else {
                 info.actorType = "npc";
                 info.effectiveSex = info.isMale ? "male" : "female";
@@ -115,6 +117,8 @@ namespace OStimNavigator {
                 if (useIntendedSex) {
                     const auto& intendedSex = scene->actors[i].intendedSex;
                     if (!intendedSex.empty() &&
+                        intendedSex != "any" &&
+                        intendedSex != "agender" &&
                         slots[i].effectiveSex != "agender" &&
                         slots[i].effectiveSex != intendedSex) {
                         return false;
@@ -173,6 +177,7 @@ namespace OStimNavigator {
             bool useIntendedSex,
             bool validateRequirements,
             bool sortActorsForOStim,
+            bool allowSpawnedFurniture,
             std::string* outSetupKey = nullptr
         ) {
             auto& sceneDB = SceneDatabase::GetSingleton();
@@ -211,7 +216,8 @@ namespace OStimNavigator {
             // Build deterministic setup signature key for Level 2 cache
             std::string setupKey = std::to_string(actorCount) + "|" +
                                    (useIntendedSex ? "1" : "0") + "|" +
-                                   (validateRequirements ? "1" : "0") + "|";
+                                   (validateRequirements ? "1" : "0") + "|" +
+                                   (allowSpawnedFurniture ? "sf1" : "sf0") + "|";
             {
                 auto sortedFurn = StringUtils::SetToSortedVector(threadFurnitureTypes);
                 for (size_t i = 0; i < sortedFurn.size(); ++i) {
@@ -261,7 +267,10 @@ namespace OStimNavigator {
 
             for (auto* scene : candidateScenes) {
                 if (!scene) continue;
-                if (scene->isTransition || scene->noRandomSelection || scene->isIntroOrIdle)
+                const bool blockedByNonRandom = scene->isSpawnedFurniture
+                    ? !allowSpawnedFurniture
+                    : scene->noRandomSelection;
+                if (scene->isTransition || blockedByNonRandom || scene->isIntroOrIdle)
                     continue;
 
                 if (checkFurniture && !furnitureDB.IsSceneCompatible(threadFurnitureTypes, scene->furnitureType))
@@ -308,7 +317,12 @@ namespace OStimNavigator {
         }
 
         // Resolves or builds the SetupCacheEntry for an active thread using the two-level cache.
-        SetupCacheEntry* GetOrBuildSetupCache(uint32_t threadID, bool useIntendedSex, bool validateRequirements) {
+        SetupCacheEntry* GetOrBuildSetupCache(
+            uint32_t threadID,
+            bool useIntendedSex,
+            bool validateRequirements,
+            bool allowSpawnedFurniture
+        ) {
             auto& ostim = OStimIntegration::GetSingleton();
             auto& sceneDB = SceneDatabase::GetSingleton();
             auto& furnitureDB = FurnitureDatabase::GetSingleton();
@@ -338,14 +352,15 @@ namespace OStimNavigator {
                 threadFurnitureTypes = furnitureDB.GetFurnitureTypesFromActor(threadActors[0]);
             }
 
-            // Level 1 cache check: same threadID, same actors, same furniture, same MCM flags
+            // Level 1 cache check: same threadID, same actors, same furniture, same MCM/SF flags
             auto threadIt = s_threadCache.find(threadID);
             if (threadIt != s_threadCache.end()) {
                 const auto& cached = threadIt->second;
                 if (cached.actorFormIDs == actorFormIDs &&
                     cached.furnitureTypes == threadFurnitureTypes &&
                     cached.useIntendedSex == useIntendedSex &&
-                    cached.validateRequirements == validateRequirements) {
+                    cached.validateRequirements == validateRequirements &&
+                    cached.allowSpawnedFurniture == allowSpawnedFurniture) {
                     auto setupIt = s_setupCache.find(cached.setupKey);
                     if (setupIt != s_setupCache.end()) {
                         return &setupIt->second;
@@ -356,7 +371,7 @@ namespace OStimNavigator {
             std::string setupKey;
             SetupCacheEntry* entry = GetOrBuildSetupCacheFromActors(
                 threadActors, threadFurnitureTypes, useIntendedSex, validateRequirements,
-                /*sortActorsForOStim=*/false, &setupKey);
+                /*sortActorsForOStim=*/false, allowSpawnedFurniture, &setupKey);
 
             if (entry) {
                 ThreadCacheState state;
@@ -364,6 +379,7 @@ namespace OStimNavigator {
                 state.furnitureTypes = std::move(threadFurnitureTypes);
                 state.useIntendedSex = useIntendedSex;
                 state.validateRequirements = validateRequirements;
+                state.allowSpawnedFurniture = allowSpawnedFurniture;
                 state.setupKey = std::move(setupKey);
                 s_threadCache[threadID] = std::move(state);
             }
@@ -433,7 +449,8 @@ namespace OStimNavigator {
 
     const std::string& SceneFilter::GetThreadPositionsJson(uint32_t threadID) {
         auto settings = GetThreadDefaultSettings();
-        if (auto* entry = GetOrBuildSetupCache(threadID, settings.useIntendedSex, settings.validateRequirements)) {
+        const bool allowSF = SkyrimNetIntegration::GetSingleton().IsOStimNetSpawnedFurnitureAllowed();
+        if (auto* entry = GetOrBuildSetupCache(threadID, settings.useIntendedSex, settings.validateRequirements, allowSF)) {
             return entry->positionsJson;
         }
         return kEmptyJsonArray;
@@ -441,7 +458,8 @@ namespace OStimNavigator {
 
     const std::string& SceneFilter::GetThreadActionsJson(uint32_t threadID, const char* tag) {
         auto settings = GetThreadDefaultSettings();
-        auto* entry = GetOrBuildSetupCache(threadID, settings.useIntendedSex, settings.validateRequirements);
+        const bool allowSF = SkyrimNetIntegration::GetSingleton().IsOStimNetSpawnedFurnitureAllowed();
+        auto* entry = GetOrBuildSetupCache(threadID, settings.useIntendedSex, settings.validateRequirements, allowSF);
         return SelectActionsJsonFromEntry(entry, tag);
     }
 
@@ -467,6 +485,7 @@ namespace OStimNavigator {
         }
 
         auto settings = GetThreadDefaultSettings();
+        const bool allowSF = SkyrimNetIntegration::GetSingleton().IsOStimNetSpawnedFurnitureAllowed();
         auto& furnitureDB = FurnitureDatabase::GetSingleton();
         std::unordered_set<std::string> furnitureTypes = furnitureDB.IsLoaded()
             ? furnitureDB.GetFurnitureTypesFromID(furnitureType ? furnitureType : "")
@@ -474,7 +493,7 @@ namespace OStimNavigator {
 
         if (auto* entry = GetOrBuildSetupCacheFromActors(
                 actors, furnitureTypes, settings.useIntendedSex, settings.validateRequirements,
-                /*sortActorsForOStim=*/true)) {
+                /*sortActorsForOStim=*/true, allowSF)) {
             return entry->positionsJson;
         }
         return kEmptyJsonArray;
@@ -503,6 +522,7 @@ namespace OStimNavigator {
         }
 
         auto settings = GetThreadDefaultSettings();
+        const bool allowSF = SkyrimNetIntegration::GetSingleton().IsOStimNetSpawnedFurnitureAllowed();
         auto& furnitureDB = FurnitureDatabase::GetSingleton();
         std::unordered_set<std::string> furnitureTypes = furnitureDB.IsLoaded()
             ? furnitureDB.GetFurnitureTypesFromID(furnitureType ? furnitureType : "")
@@ -510,7 +530,7 @@ namespace OStimNavigator {
 
         auto* entry = GetOrBuildSetupCacheFromActors(
             actors, furnitureTypes, settings.useIntendedSex, settings.validateRequirements,
-            /*sortActorsForOStim=*/true);
+            /*sortActorsForOStim=*/true, allowSF);
         return SelectActionsJsonFromEntry(entry, phaseOrTag);
     }
 
@@ -541,7 +561,7 @@ namespace OStimNavigator {
         const std::vector<SceneData*>* baseCandidates = nullptr;
         const bool standardCompatFlags = settings.hideTransitions && settings.hideNonRandom && settings.hideIntroIdle;
         if (standardCompatFlags) {
-            if (auto* cachedSetup = GetOrBuildSetupCache(threadID, settings.useIntendedSex, settings.validateRequirements)) {
+            if (auto* cachedSetup = GetOrBuildSetupCache(threadID, settings.useIntendedSex, settings.validateRequirements, /*allowSpawnedFurniture=*/false)) {
                 if (!hasUiFilters) {
                     result.filteredScenes = cachedSetup->compatibleScenes;
                 } else {

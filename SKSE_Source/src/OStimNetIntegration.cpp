@@ -2,6 +2,7 @@
 #include "OStimIntegration.h"
 #include "JsonUtils.h"
 #include "SceneDatabase.h"
+#include "SceneRagDatabase.h"
 #include "OStimNetMetaData.h"
 #include "ActionDatabase.h"
 #include "FurnitureDatabase.h"
@@ -131,6 +132,7 @@ namespace OStimNavigator {
         void ReloadDescriptions() {
             s_descriptionsLoaded = false;
             LoadAnimationDescriptions();
+            SceneRagDatabase::GetSingleton().RefreshAllDescriptions();
         }
 
         // Save description to JSON file

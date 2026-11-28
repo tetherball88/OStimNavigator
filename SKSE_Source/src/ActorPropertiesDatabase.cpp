@@ -132,6 +132,12 @@ namespace OStimNavigator {
             }
         }
 
+        // Match OStim Condition.cpp: outside an active thread OSchlongifiedFaction (0xE9C) is only
+        // applied transiently while evaluating OStimSchlongified.json ("testicles": true).
+        if (HasSchlongifiedFaction(actor) && decidedKeys.find("testicles") == decidedKeys.end()) {
+            requirements.insert("testicles");
+        }
+
         if (!requirements.empty()) {
             SKSE::log::trace("Final requirements for {}: {}", actor->GetName() ? actor->GetName() : "Unknown", requirements.size());
         }
@@ -156,8 +162,58 @@ namespace OStimNavigator {
         if (!actor) {
             return false;
         }
-        auto* schlongFaction = FormUtils::LookupForm<RE::TESFaction>(0xE9C, "OStim.esp");
-        return schlongFaction && actor->IsInFaction(schlongFaction);
+        // 1. Active OStim thread temporary faction
+        if (auto* schlongFaction = FormUtils::LookupForm<RE::TESFaction>(0xE9C, "OStim.esp")) {
+            if (actor->IsInFaction(schlongFaction)) {
+                return true;
+            }
+        }
+
+        // 2. Explicit actor property sex override (mirrors OStim CompatibilityTable::hasSchlong)
+        for (const auto& property : m_properties) {
+            if (!property.sex.empty() && EvaluateCondition(property, actor)) {
+                if (property.sex != "agender") {
+                    return property.sex == "male";
+                }
+                break;
+            }
+        }
+
+        auto* base = actor->GetActorBase();
+        const bool isMale = base && base->GetSex() == RE::SEX::kMale;
+        auto* dataHandler = RE::TESDataHandler::GetSingleton();
+
+        // 3. Schlongs of Skyrim check when OStim useSoSSex (0xE04) is enabled
+        auto* useSoSSexGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xE04, "OStim.esp");
+        if (dataHandler && dataHandler->GetLoadedModIndex("Schlongs of Skyrim.esp") &&
+            useSoSSexGlobal && useSoSSexGlobal->value != 0.0f) {
+            auto* sosFaction = FormUtils::LookupForm<RE::TESFaction>(0x00AFF8, "Schlongs of Skyrim.esp");
+            if (!sosFaction || !actor->IsInFaction(sosFaction)) {
+                return false;
+            }
+            if (auto* noFuta = FormUtils::LookupForm<RE::TESFaction>(0x000D63, "SOS - No Futanari Schlong - Addon.esp")) {
+                if (actor->IsInFaction(noFuta)) return false;
+            }
+            if (auto* noFutaEsl = FormUtils::LookupForm<RE::TESFaction>(0x000801, "SOS - No Futanari Schlong - Addon ESL.esp")) {
+                if (actor->IsInFaction(noFutaEsl)) return false;
+            }
+            return true;
+        }
+
+        // 4. The New Gentleman check when OStim useTNGSex (0xECC) is enabled
+        auto* useTNGSexGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xECC, "OStim.esp");
+        if (dataHandler && dataHandler->GetLoadedLightModIndex("TheNewGentleman.esp") &&
+            useTNGSexGlobal && useTNGSexGlobal->value != 0.0f) {
+            if (isMale) {
+                auto* ungentified = FormUtils::LookupForm<RE::TESFaction>(0xE01, "TheNewGentleman.esp");
+                return !ungentified || !actor->IsInFaction(ungentified);
+            } else {
+                auto* gentified = FormUtils::LookupForm<RE::TESFaction>(0xE00, "TheNewGentleman.esp");
+                return gentified && actor->IsInFaction(gentified);
+            }
+        }
+
+        return isMale;
     }
 
     std::string ActorPropertiesDatabase::GetEffectiveActorSex(RE::Actor* actor, bool hasSchlongOverride) const {
@@ -175,24 +231,23 @@ namespace OStimNavigator {
         auto* base = actor->GetActorBase();
         bool isFemale = base && base->GetSex() == RE::SEX::kFemale;
 
-        auto* useSoSSexGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xE04, "OStim.esp");
-        auto* futaUseMaleGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xE48, "OStim.esp");
-
-        bool hasSchlong = hasSchlongOverride || HasSchlongifiedFaction(actor);
-        bool useSoSSex = useSoSSexGlobal && useSoSSexGlobal->value != 0.0f;
-        bool futaUseMaleRole = futaUseMaleGlobal && futaUseMaleGlobal->value != 0.0f;
-
-        if (isFemale && hasSchlong) {
-            if (useSoSSex) {
-                return "male";
-            }
-            if (futaUseMaleRole) {
-                return "agender";
+        // Mirrors OStim Trait::ActorCondition::create (Condition.cpp):
+        // Female actors with a real schlong become "agender" (matching both male & female slots)
+        // ONLY when futaUseMaleRole (0xE04 && 0xE48) is enabled; otherwise they stay "female".
+        if (isFemale) {
+            bool hasSchlong = hasSchlongOverride || HasSchlongifiedFaction(actor);
+            if (hasSchlong) {
+                auto* useSoSSexGlobal   = FormUtils::LookupForm<RE::TESGlobal>(0xE04, "OStim.esp");
+                auto* futaUseMaleGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xE48, "OStim.esp");
+                if (useSoSSexGlobal && useSoSSexGlobal->value != 0.0f &&
+                    futaUseMaleGlobal && futaUseMaleGlobal->value != 0.0f) {
+                    return "agender";
+                }
             }
             return "female";
         }
 
-        return isFemale ? "female" : "male";
+        return "male";
     }
 
     void ActorPropertiesDatabase::ParseSex(const nlohmann::json& json, ActorPropertyData& data) {

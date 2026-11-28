@@ -25,6 +25,18 @@ namespace OStimNavigator {
         static std::string FindPulloutScene(const std::string& currentSceneId, uint32_t threadId, int giverPos = -1, int receiverPos = -1);
 
         /**
+         * Pullout scene search with optional RAG embedding ranking and external climax-stage
+         * preference + session variety rotation.
+         */
+        static std::string FindPulloutSceneRAG(
+            const std::string& currentSceneId,
+            uint32_t threadId,
+            int giverPos = -1,
+            int receiverPos = -1,
+            const float* queryVector = nullptr,
+            uint32_t queryDim = 0);
+
+        /**
          * Resolves the position tier (0-3) for a given set of actor tags.
          * Tier 0: standing, suspended, handstanding
          * Tier 1: bendover, allfours

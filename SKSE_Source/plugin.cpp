@@ -20,6 +20,7 @@
 #include "src/Settings.h"
 #include "src/PulloutSceneSearch.h"
 #include "src/SceneFilter.h"
+#include "src/SceneRagDatabase.h"
 #include "src/StringUtils.h"
 
 using namespace SKSE;
@@ -97,6 +98,8 @@ SKSEPluginLoad(const LoadInterface* skse) {
                                 SKSE::PluginDeclaration::GetSingleton()->GetName().data(),
                                 SKSE::PluginDeclaration::GetSingleton()->GetVersion());
                         }
+                        OStimNavigator::SceneRagDatabase::GetSingleton().ResetSessionHistory();
+                        OStimNavigator::SceneRagDatabase::GetSingleton().SyncWithSkyrimNet();
                         // OStimNavigator::PrismaUIManager::GetSingleton().Show();
                         break;
 
@@ -145,6 +148,10 @@ SKSEPluginLoad(const LoadInterface* skse) {
 
                         // Initialize SkyrimNet integration (optional — graceful if absent)
                         OStimNavigator::SkyrimNetIntegration::GetSingleton().Initialize();
+
+                        // Build RAG scene description index + load cached embeddings from disk
+                        OStimNavigator::SceneRagDatabase::GetSingleton().InitializeIndex();
+                        OStimNavigator::SceneRagDatabase::GetSingleton().SyncWithSkyrimNet();
 
                         // Register UI elements
                         OStimNavigator::UI::Register();
@@ -645,7 +652,78 @@ const char* ONavFindPulloutScene(const char* sceneId, uint32_t threadId, int giv
         return s_empty;
     }
     std::string found = OStimNavigator::PulloutSceneSearch::FindPulloutScene(sceneId, threadId, giverPos, receiverPos);
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = std::move(found);
     return s_result.c_str();
+}
+
+extern "C" __declspec(dllexport)
+const char* ONavFindPulloutSceneRAG(
+    const char* sceneId,
+    uint32_t threadId,
+    int giverPos,
+    int receiverPos,
+    const float* queryVector,
+    uint32_t queryDim) {
+    if (!sceneId || sceneId[0] == '\0') {
+        static const char* s_empty = "";
+        return s_empty;
+    }
+    std::string found = OStimNavigator::PulloutSceneSearch::FindPulloutSceneRAG(
+        sceneId, threadId, giverPos, receiverPos, queryVector, queryDim);
+    thread_local std::string s_result;
+    s_result = std::move(found);
+    return s_result.c_str();
+}
+
+extern "C" __declspec(dllexport)
+const char* ONavSearchSceneRAG(const char* constraintsJson, const float* queryVector, uint32_t queryDim) {
+    if (!constraintsJson || constraintsJson[0] == '\0') {
+        static const char* s_empty = "";
+        return s_empty;
+    }
+    std::string found = OStimNavigator::SceneRagDatabase::GetSingleton().SearchScenes(
+        constraintsJson, queryVector, queryDim);
+    thread_local std::string s_result;
+    s_result = std::move(found);
+    return s_result.c_str();
+}
+
+extern "C" __declspec(dllexport)
+const char* ONavSearchScenesTopKRAG(
+    const char* constraintsJson,
+    const float* queryVector,
+    uint32_t queryDim,
+    uint32_t maxCandidates) {
+    if (!constraintsJson || constraintsJson[0] == '\0') {
+        static const char* s_empty = "";
+        return s_empty;
+    }
+    std::string resultJson = OStimNavigator::SceneRagDatabase::GetSingleton().SearchScenesTopK(
+        constraintsJson, queryVector, queryDim, maxCandidates);
+    thread_local std::string s_result;
+    s_result = std::move(resultJson);
+    return s_result.c_str();
+}
+
+extern "C" __declspec(dllexport)
+void ONavRecordRagSelection(const char* sceneId) {
+    if (!sceneId || sceneId[0] == '\0') return;
+    OStimNavigator::SceneRagDatabase::GetSingleton().RecordSceneSelection(sceneId);
+}
+
+extern "C" __declspec(dllexport)
+bool ONavIsSceneClimaxStage(const char* sceneId) {
+    if (!sceneId || sceneId[0] == '\0') return false;
+    return OStimNavigator::SceneRagDatabase::GetSingleton().IsClimaxStage(sceneId);
+}
+
+extern "C" __declspec(dllexport)
+bool ONavIsRagReady() {
+    return OStimNavigator::SceneRagDatabase::GetSingleton().IsReady();
+}
+
+extern "C" __declspec(dllexport)
+void ONavTriggerRagSync() {
+    OStimNavigator::SceneRagDatabase::GetSingleton().SyncWithSkyrimNet();
 }
