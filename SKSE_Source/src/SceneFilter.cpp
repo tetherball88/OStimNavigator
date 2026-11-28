@@ -110,7 +110,7 @@ namespace OStimNavigator {
             if (actorCount == 0)
                 return nullptr;
 
-            if (validateRequirements && propsDB.IsLoaded()) {
+            if (propsDB.IsLoaded()) {
                 propsDB.ClearCache();
             }
 
@@ -118,6 +118,7 @@ namespace OStimNavigator {
                 RE::Actor* actor = nullptr;
                 bool isMale = false;
                 bool hasPenis = false;
+                std::string type = "npc";
                 std::unordered_set<std::string> reqs;
             };
             std::vector<SlotInfo> slots(actorCount);
@@ -129,6 +130,7 @@ namespace OStimNavigator {
                         slots[i].isMale = (base->GetSex() == RE::SEXES::kMale);
                     }
                     if (propsDB.IsLoaded()) {
+                        slots[i].type = propsDB.GetActorType(actor);
                         slots[i].reqs = propsDB.GetActorRequirements(actor);
                         slots[i].hasPenis = (slots[i].reqs.find("penis") != slots[i].reqs.end());
                     } else {
@@ -165,6 +167,7 @@ namespace OStimNavigator {
                     setupKey += "null";
                 } else {
                     setupKey += (slots[i].isMale ? "M:" : "F:");
+                    setupKey += slots[i].type + ":";
                     if (validateRequirements) {
                         auto sortedReqs = StringUtils::SetToSortedVector(slots[i].reqs);
                         for (size_t r = 0; r < sortedReqs.size(); ++r) {
@@ -206,6 +209,17 @@ namespace OStimNavigator {
 
                 if (checkFurniture && !furnitureDB.IsSceneCompatible(threadFurnitureTypes, scene->furnitureType))
                     continue;
+
+                if (propsDB.IsLoaded()) {
+                    bool typeMismatch = false;
+                    for (uint32_t i = 0; i < actorCount && i < scene->actors.size(); ++i) {
+                        if (slots[i].actor && scene->actors[i].type != slots[i].type) {
+                            typeMismatch = true;
+                            break;
+                        }
+                    }
+                    if (typeMismatch) continue;
+                }
 
                 if (useIntendedSex) {
                     bool sexMismatch = false;

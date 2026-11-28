@@ -29,9 +29,12 @@ namespace OStimNavigator {
 
         // Get requirements for a specific actor based on perks/conditions
         std::unordered_set<std::string> GetActorRequirements(RE::Actor* actor) const;
-        
+
+        // Get the OStim actor type as OStim resolves it
+        std::string GetActorType(RE::Actor* actor) const;
+
         // Clear the evaluation cache (call when needed, e.g., when actors change)
-        void ClearCache() const { m_cache.clear(); }
+        void ClearCache() const { m_cache.clear(); m_typeCache.clear(); }
 
     private:
         ActorPropertiesDatabase() = default;
@@ -52,6 +55,7 @@ namespace OStimNavigator {
         
         // Cache of evaluated requirements per actor (mutable so const methods can use it)
         mutable std::unordered_map<RE::FormID, std::unordered_set<std::string>> m_cache;
+        mutable std::unordered_map<RE::FormID, std::string> m_typeCache;
     };
 
 }

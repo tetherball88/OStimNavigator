@@ -363,7 +363,12 @@ namespace OStimNavigator {
                 actor.intendedSex = actorJson["intendedSex"].get<std::string>();
                 StringUtils::ToLower(actor.intendedSex);
             }
-            
+
+            if (actorJson.contains("type") && actorJson["type"].is_string()) {
+                actor.type = actorJson["type"].get<std::string>();
+                StringUtils::ToLower(actor.type);
+            }
+
             actor.animationIndex = actorJson.value("animationIndex", -1);
             
             if (actorJson.contains("tags") && actorJson["tags"].is_array()) {
