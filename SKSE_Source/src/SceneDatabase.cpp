@@ -234,7 +234,6 @@ namespace OStimNavigator {
                 }
             }
             if (action.type.empty()) {
-                action.phaseRank = -1;
                 continue;
             }
             int rank = -1;
@@ -252,7 +251,6 @@ namespace OStimNavigator {
                        action.type == "buttsmothering") {
                 rank = 1;
             }
-            action.phaseRank = rank;
             if (rank > scene.phaseRank) {
                 scene.phaseRank = rank;
             }

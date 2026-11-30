@@ -458,8 +458,8 @@ const char* ONavGetThreadActions(uint32_t threadID, const char* tag) {
 }
 
 extern "C" __declspec(dllexport)
-const char* ONavGetSetupActions(const uint32_t* actorFormIDs, uint32_t actorCount, const char* furnitureType, const char* phaseOrTag) {
-    return OStimNavigator::SceneFilter::GetSetupActionsJson(actorFormIDs, actorCount, furnitureType, phaseOrTag).c_str();
+const char* ONavGetSetupActions(const uint32_t* actorFormIDs, uint32_t actorCount, const char* furnitureType, const char* tag) {
+    return OStimNavigator::SceneFilter::GetSetupActionsJson(actorFormIDs, actorCount, furnitureType, tag).c_str();
 }
 
 extern "C" __declspec(dllexport)
@@ -619,13 +619,14 @@ bool ONavSceneHasActorWithTag(const char* sceneId, const char* tag) {
     return false;
 }
 
-// Returns the highest sexual encounter phase rank present in the scene's actions.
+// Returns the highest sexual activity tier (phase rank) present in the scene's actions.
 //
-// Phase ranks:
-//   1 = Foreplay  — actions tagged "penilestimulation", "fingering", "toying", or "clitoralstimulation"
-//   2 = Oral      — actions tagged "oral"
+// Ranks:
+//   1 = Foreplay  — actions tagged "penilestimulation", "fingering", "toying", or "clitoralstimulation",
+//                   plus nipple actions ("lickingnipple"/"suckingnipple") and breast/butt smothering
+//   2 = Oral      — actions tagged "oral" (excluding the nipple reclassifications above)
 //   3 = Sex       — actions tagged "intercourse"
-//  -1 = No phase-relevant actions found (or scene unknown)
+//  -1 = No ranked sexual actions found (or scene unknown)
 //
 // Tag checks use the ActionDatabase so aliases are transparently resolved at scene load time.
 // The scene itself stores canonical action types, so no alias resolution is needed at query time.

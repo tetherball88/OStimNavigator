@@ -22,7 +22,6 @@ namespace OStimNavigator {
         int actor = -1;                         // Actor role index (-1 if not specified)
         int target = -1;                        // Target role index (-1 if not specified)
         int performer = -1;                     // Performer role index (-1 if not specified)
-        int phaseRank = -1;                     // 1=Foreplay, 2=Oral, 3=Sex/Intercourse, -1=Other
     };
     
     struct SceneData {

@@ -15,9 +15,6 @@ namespace OStimNavigator {
             std::vector<SceneData*> compatibleScenes;
             std::string positionsJson = "[]";
             std::string allActionsJson = "[]";
-            std::string foreplayActionsJson = "[]";
-            std::string oralActionsJson = "[]";
-            std::string sexActionsJson = "[]";
             std::unordered_set<std::string> allActionsSet;
             std::unordered_map<std::string, std::string> actionsByTagJson;
         };
@@ -258,9 +255,6 @@ namespace OStimNavigator {
 
             std::unordered_set<std::string> allPositionsSet;
             std::unordered_set<std::string> sexPositionsSet;
-            std::unordered_set<std::string> foreplayActionsSet;
-            std::unordered_set<std::string> oralActionsSet;
-            std::unordered_set<std::string> sexActionsSet;
 
             const bool checkFurniture = furnitureDB.IsLoaded();
             const bool checkReqs = validateRequirements && actionDB.IsLoaded() && propsDB.IsLoaded();
@@ -291,14 +285,6 @@ namespace OStimNavigator {
                 for (const auto& action : scene->actions) {
                     if (action.type.empty()) continue;
                     newEntry.allActionsSet.insert(action.type);
-
-                    if (scene->phaseRank == 1 && action.phaseRank == 1) {
-                        foreplayActionsSet.insert(action.type);
-                    } else if (scene->phaseRank == 2 && action.phaseRank == 2) {
-                        oralActionsSet.insert(action.type);
-                    } else if (scene->phaseRank == 3 && action.phaseRank == 3) {
-                        sexActionsSet.insert(action.type);
-                    }
                 }
             }
 
@@ -306,11 +292,8 @@ namespace OStimNavigator {
                 [](const SceneData* a, const SceneData* b) { return a->id < b->id; });
 
             const auto& finalPositions = !sexPositionsSet.empty() ? sexPositionsSet : allPositionsSet;
-            newEntry.positionsJson       = VectorToJsonArray(StringUtils::SetToSortedVector(finalPositions));
-            newEntry.allActionsJson      = VectorToJsonArray(StringUtils::SetToSortedVector(newEntry.allActionsSet));
-            newEntry.foreplayActionsJson = VectorToJsonArray(StringUtils::SetToSortedVector(foreplayActionsSet));
-            newEntry.oralActionsJson     = VectorToJsonArray(StringUtils::SetToSortedVector(oralActionsSet));
-            newEntry.sexActionsJson      = VectorToJsonArray(StringUtils::SetToSortedVector(sexActionsSet));
+            newEntry.positionsJson  = VectorToJsonArray(StringUtils::SetToSortedVector(finalPositions));
+            newEntry.allActionsJson = VectorToJsonArray(StringUtils::SetToSortedVector(newEntry.allActionsSet));
 
             auto [insertedIt, _] = s_setupCache.emplace(std::move(setupKey), std::move(newEntry));
             return &insertedIt->second;
@@ -386,22 +369,13 @@ namespace OStimNavigator {
             return entry;
         }
 
-        const std::string& SelectActionsJsonFromEntry(SetupCacheEntry* entry, const char* phaseOrTag) {
+        const std::string& SelectActionsJsonFromEntry(SetupCacheEntry* entry, const char* tag) {
             if (!entry) return kEmptyJsonArray;
-            if (!phaseOrTag || phaseOrTag[0] == '\0') {
+            if (!tag || tag[0] == '\0') {
                 return entry->allActionsJson;
             }
 
-            std::string key = StringUtils::ToLowerCopy(phaseOrTag);
-            if (key == "foreplay") {
-                return entry->foreplayActionsJson;
-            }
-            if (key == "oral") {
-                return entry->oralActionsJson;
-            }
-            if (key == "sex" || key == "intercourse") {
-                return entry->sexActionsJson;
-            }
+            std::string key = StringUtils::ToLowerCopy(tag);
 
             auto it = entry->actionsByTagJson.find(key);
             if (it != entry->actionsByTagJson.end()) {
@@ -503,7 +477,7 @@ namespace OStimNavigator {
         const uint32_t* actorFormIDs,
         uint32_t actorCount,
         const char* furnitureType,
-        const char* phaseOrTag
+        const char* tag
     ) {
         if (!actorFormIDs || actorCount == 0) {
             return kEmptyJsonArray;
@@ -531,7 +505,7 @@ namespace OStimNavigator {
         auto* entry = GetOrBuildSetupCacheFromActors(
             actors, furnitureTypes, settings.useIntendedSex, settings.validateRequirements,
             /*sortActorsForOStim=*/true, allowSF);
-        return SelectActionsJsonFromEntry(entry, phaseOrTag);
+        return SelectActionsJsonFromEntry(entry, tag);
     }
 
     SceneFilterResult SceneFilter::ApplyFilters(

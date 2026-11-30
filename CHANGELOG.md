@@ -1,5 +1,26 @@
 # Changelog
 
+## v2.5.0
+
+### Added
+
+- **Semantic Scene Search Engine for OStimNet (`v2.10.0+`)** — OStim Navigator now builds and caches a local search index of all your installed animation descriptions (synced in the background via SkyrimNet's text embeddings), powering natural-language scene selection in OStimNet:
+  - Matches animations directly by meaning—posture, facing direction, sexual acts, and tone—while respecting actor anatomy/requirements, furniture compatibility, scene intents, and your OStim MCM settings.
+  - Supports multi-candidate ranking, calm post-climax afterglow matching, optional slow-start openings (foreplay first, falling back to oral if no foreplay exists for the setup), and smarter pose-matched pullout searches.
+  - Automatically refreshes the search index live whenever you edit or save a scene description in-game.
+- **Spawned Furniture Hub Detection** — Automatically identifies animations under *Spawned Furniture* hubs (scenes that conjure prop tables, beds, thrones, or stools on open floor) so companion mods like OStimNet can exclude them unless explicitly enabled.
+
+### Changed
+
+- **Major Auto-Generated Scene Description Overhaul** — Substantially improved how OStim Navigator describes animations that don't have custom descriptions, producing clearer, more natural phrasing for body stances, facing directions, multi-actor (3P+) scenes, and simultaneous actions.
+- **More Accurate Actor, Action-Tag, Furniture & Pullout Filtering** — Now reads OStim's full action-tag requirement rules, perk- and faction-based actor properties (including temporary strap-on/schlongified states and custom actor types), and parent/child furniture hierarchies so scene filtering and pullout searches only pick animations your actors can actually play.
+
+### Fixed
+
+- **No Unwanted OStimNet Files When Running Standalone** — OStim Navigator no longer creates or writes OStimNet metadata/cache files when OStimNet is not installed.
+
+---
+
 ## v2.4.0
 
 ### Changed
