@@ -174,7 +174,6 @@ jobs:
           filename: out/OStimNavigator_${{ needs.make-release.outputs.clean_version }}.zip
           version: ${{ needs.make-release.outputs.clean_version }}
           display_name: OStim Navigator
-          description: ${{ needs.make-release.outputs.changelog_text }}
           changelog: ${{ needs.make-release.outputs.changelog_text }}
           category: main
           update_mod_version: true
