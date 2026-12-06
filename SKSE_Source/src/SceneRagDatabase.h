@@ -91,6 +91,12 @@ namespace OStimNavigator {
         static void NormalizeL2(std::vector<float>& vec);
         static float DotProduct(const float* a, const float* b, size_t dim);
 
+        // Non-linguistic OStim metadata check for dance scenes with optional CSV tag/action filters.
+        static bool SceneMatchesDanceFilter(
+            const SceneData* scene,
+            const std::string& requiredTagsCsv,
+            const std::string& excludedTagsCsv);
+
     private:
         SceneRagDatabase() = default;
         ~SceneRagDatabase() = default;

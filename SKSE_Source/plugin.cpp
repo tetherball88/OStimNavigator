@@ -728,3 +728,60 @@ extern "C" __declspec(dllexport)
 void ONavTriggerRagSync() {
     OStimNavigator::SceneRagDatabase::GetSingleton().SyncWithSkyrimNet();
 }
+
+namespace {
+    bool IsSceneDanceMetadata(const OStimNavigator::SceneData* scene) {
+        if (!scene) return false;
+        auto& actionDB = OStimNavigator::ActionDatabase::GetSingleton();
+        for (const auto& act : scene->actions) {
+            if (act.type.empty()) continue;
+            const std::string t = actionDB.IsLoaded() ? actionDB.ResolveActionType(act.type) : act.type;
+            if (t == "dancing") return true;
+        }
+        for (const auto& tag : scene->tags) {
+            if (tag == "dance" || tag == "dancing") return true;
+        }
+        return false;
+    }
+}
+
+extern "C" __declspec(dllexport)
+bool ONavIsDanceScene(const char* sceneId) {
+    if (!sceneId || sceneId[0] == '\0') return false;
+    const auto* scene = OStimNavigator::SceneDatabase::GetSingleton().GetSceneByID(sceneId);
+    return IsSceneDanceMetadata(scene);
+}
+
+extern "C" __declspec(dllexport)
+bool ONavHasDanceScenes() {
+    auto& sceneDB = OStimNavigator::SceneDatabase::GetSingleton();
+    if (!sceneDB.IsLoaded()) return false;
+    for (const auto* scene : sceneDB.GetAllScenes()) {
+        if (!scene || scene->isTransition) continue;
+        if (IsSceneDanceMetadata(scene)) return true;
+    }
+    return false;
+}
+
+extern "C" __declspec(dllexport)
+bool ONavSceneMatchesDanceFilter(const char* sceneId, const char* requiredTagsCsv, const char* excludedTagsCsv) {
+    if (!sceneId || sceneId[0] == '\0') return false;
+    const auto* scene = OStimNavigator::SceneDatabase::GetSingleton().GetSceneByID(sceneId);
+    return OStimNavigator::SceneRagDatabase::SceneMatchesDanceFilter(
+        scene,
+        requiredTagsCsv ? requiredTagsCsv : "",
+        excludedTagsCsv ? excludedTagsCsv : "");
+}
+
+extern "C" __declspec(dllexport)
+bool ONavHasMatchingDanceScenes(const char* requiredTagsCsv, const char* excludedTagsCsv) {
+    auto& sceneDB = OStimNavigator::SceneDatabase::GetSingleton();
+    if (!sceneDB.IsLoaded()) return false;
+    const std::string req = requiredTagsCsv ? requiredTagsCsv : "";
+    const std::string exc = excludedTagsCsv ? excludedTagsCsv : "";
+    for (const auto* scene : sceneDB.GetAllScenes()) {
+        if (!scene || scene->isTransition) continue;
+        if (OStimNavigator::SceneRagDatabase::SceneMatchesDanceFilter(scene, req, exc)) return true;
+    }
+    return false;
+}

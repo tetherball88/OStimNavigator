@@ -370,6 +370,58 @@ namespace OStimNavigator {
             return false;
         }
 
+        // True for OStim scenes marked as dancing via canonical action metadata or scene tags
+        // (strictly non-linguistic OStim metadata).
+        bool SceneIsDanceScene(const SceneData* scene, const ActionDatabase& actionDB) {
+            if (!scene) return false;
+            for (const auto& act : scene->actions) {
+                if (act.type.empty()) continue;
+                const std::string t = actionDB.IsLoaded() ? actionDB.ResolveActionType(act.type) : act.type;
+                if (t == "dancing") return true;
+            }
+            for (const auto& tag : scene->tags) {
+                if (tag == "dance" || tag == "dancing") return true;
+            }
+            return false;
+        }
+
+        // True for OStim scenes that have no explicit sexual acts (intercourse, oral,
+        // fisting, cumshots, climax, masturbation, sexual action tag, or undressing stubs).
+        bool SceneIsNonSexualForDance(const SceneData* scene, const ActionDatabase& actionDB) {
+            if (!scene) return false;
+            if (SceneHasIntercourseOrFisting(scene, actionDB)) return false;
+            if (SceneHasGenitalOrAnalOral(scene, actionDB)) return false;
+            for (const auto& act : scene->actions) {
+                if (act.type.empty()) continue;
+                const std::string t = actionDB.IsLoaded() ? actionDB.ResolveActionType(act.type) : act.type;
+                if (t.rfind("undress_", 0) == 0 || t == "internalclimax" ||
+                    t == "facial" || t.rfind("cumon", 0) == 0 || t.rfind("ejaculation_on", 0) == 0 ||
+                    t == "malemasturbation" || t == "femalemasturbation") {
+                    return false;
+                }
+                if (actionDB.IsLoaded() &&
+                    (actionDB.ActionHasTag(t, "cumshot") || actionDB.ActionHasTag(t, "climax") ||
+                     actionDB.ActionHasTag(t, "sexual") || actionDB.ActionHasTag(t, "masturbation"))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // Matches a single lowercase token against either scene->tags or canonical actions/action-tags.
+        bool SceneMatchesSceneTagOrAction(const SceneData* scene, const std::string& tok, const ActionDatabase& actionDB) {
+            if (!scene || tok.empty()) return false;
+            for (const auto& tag : scene->tags) {
+                if (StringUtils::ToLowerCopy(tag) == tok) return true;
+            }
+            return SceneMatchesActionOrTag(scene, tok, actionDB);
+        }
+
+        // True for dance scenes that do not contain explicit sexual acts.
+        bool SceneIsNonSexualDanceScene(const SceneData* scene, const ActionDatabase& actionDB) {
+            return SceneIsDanceScene(scene, actionDB) && SceneIsNonSexualForDance(scene, actionDB);
+        }
+
         enum class SlowStartFilter { None, ForeplayOnly, OralFallback };
 
         struct FilterTier {
@@ -388,6 +440,10 @@ namespace OStimNavigator {
             bool afterglowCleanOnly = false;
             float maxPostureTierDiff = -1.0f;
             SlowStartFilter slowStartFilter = SlowStartFilter::None;
+            bool danceOnly = false;
+            bool danceNonSexualOnly = false;
+            std::string danceRequiredTagsCsv;
+            std::string danceExcludedTagsCsv;
         };
 
         bool ScenePassesTier(
@@ -395,6 +451,13 @@ namespace OStimNavigator {
             const FilterTier& tier,
             const ActionDatabase& actionDB,
             float currentAvgPostureTier = -1.0f) {
+            if (tier.danceNonSexualOnly &&
+                !SceneRagDatabase::SceneMatchesDanceFilter(scene, tier.danceRequiredTagsCsv, tier.danceExcludedTagsCsv)) {
+                return false;
+            }
+            if (tier.danceOnly && !SceneIsDanceScene(scene, actionDB)) {
+                return false;
+            }
             if (tier.requireOpenPoolPlayable && !SceneHasPlayableOpenPoolAction(scene, actionDB)) {
                 return false;
             }
@@ -730,6 +793,8 @@ namespace OStimNavigator {
         const std::string activityRaw = StringUtils::ToLowerCopy(j.value("activity", ""));
         const std::string actionFallbackRaw = StringUtils::ToLowerCopy(j.value("actionFallback", ""));
         const std::string queryTextLower = StringUtils::ToLowerCopy(j.value("queryText", ""));
+        const std::string requiredTagsRaw = StringUtils::ToLowerCopy(j.value("requiredTags", ""));
+        const std::string excludedTagsRaw = StringUtils::ToLowerCopy(j.value("excludedTags", ""));
 
         std::unordered_set<std::string> visitedIds;
         std::string currentSceneIdLower = StringUtils::ToLowerCopy(j.value("currentSceneId", ""));
@@ -830,7 +895,9 @@ namespace OStimNavigator {
                 const bool blockedByNonRandom = scene->isSpawnedFurniture
                     ? !allowSpawnedFurniture
                     : scene->noRandomSelection;
-                if (scene->isTransition || blockedByNonRandom || (scene->isIntroOrIdle && mode != "afterglow")) {
+                const bool allowIntroOrIdle = (mode == "afterglow") ||
+                    (mode == "dance" && SceneRagDatabase::SceneMatchesDanceFilter(scene, requiredTagsRaw, excludedTagsRaw));
+                if (scene->isTransition || blockedByNonRandom || (scene->isIntroOrIdle && !allowIntroOrIdle)) {
                     continue;
                 }
                 if (!CheckSceneActorCompat(scene, slots, useIntendedSex, checkReqs)) {
@@ -905,8 +972,43 @@ namespace OStimNavigator {
             if (bedStance != StanceMode::None) {
                 ladder.push_back({{}, {}, {}, "", "", StanceMode::None, {}, {}, false, "afterglow:idle+anyStance", false, false, true, -1.0f});
             }
+        } else if (mode == "dance") {
+            // Dance mode is strictly non-sexual and enforces requiredTags / excludedTags on every tier.
+            // Classic/ballroom dance packs often carry the "romantic" tag, so "romantic" is allowed
+            // for platonic/lustful/transactional dances as well — only dom/aggressive are blacklisted.
+            std::vector<std::string> danceActionBlacklist;
+            if (intent == "platonic") {
+                danceActionBlacklist = {"sexual"};
+            }
+            const std::unordered_set<std::string> tagBlacklist = {"dom", "aggressive"};
+
+            FilterTier tStrictNonSex{};
+            tStrictNonSex.actionBlacklist      = danceActionBlacklist;
+            tStrictNonSex.sceneTagBlacklist    = tagBlacklist;
+            tStrictNonSex.label                = "dance:nonSexual+intent";
+            tStrictNonSex.danceNonSexualOnly   = true;
+            tStrictNonSex.danceRequiredTagsCsv = requiredTagsRaw;
+            tStrictNonSex.danceExcludedTagsCsv = excludedTagsRaw;
+            ladder.push_back(tStrictNonSex);
+
+            FilterTier tNonSex{};
+            tNonSex.label                = "dance:nonSexual";
+            tNonSex.danceNonSexualOnly   = true;
+            tNonSex.danceRequiredTagsCsv = requiredTagsRaw;
+            tNonSex.danceExcludedTagsCsv = excludedTagsRaw;
+            ladder.push_back(tNonSex);
+
+            if (!forceFurniture && !furnType.empty()) {
+                FilterTier tRelaxFurn{};
+                tRelaxFurn.allowRelaxedFurniture = true;
+                tRelaxFurn.label                 = "dance:relaxFurnitureToFloor";
+                tRelaxFurn.danceNonSexualOnly    = true;
+                tRelaxFurn.danceRequiredTagsCsv  = requiredTagsRaw;
+                tRelaxFurn.danceExcludedTagsCsv  = excludedTagsRaw;
+                ladder.push_back(tRelaxFurn);
+            }
         } else if (mode == "care") {
-            std::vector<std::string> blacklist = {"sexual"};
+            std::vector<std::string> blacklist = {"sexual", "dancing"};
             if (intent == "platonic") blacklist.push_back("romantic");
 
             std::vector<std::string> actTokens = SplitCsvLower(activityRaw);
@@ -1023,7 +1125,7 @@ namespace OStimNavigator {
             }
         }
 
-        const bool isOpenPoolRanking = (mode != "care" && mode != "afterglow");
+        const bool isOpenPoolRanking = (mode != "care" && mode != "afterglow" && mode != "dance");
 
         // Prepare normalized query vector if valid.
         std::vector<float> normQuery;
@@ -1367,6 +1469,34 @@ namespace OStimNavigator {
         SKSE::log::debug("SceneRagSearch: query='{}' -> chosenDesc='{}'", queryTextLower, chosenDesc);
 
         return chosenId;
+    }
+
+    bool SceneRagDatabase::SceneMatchesDanceFilter(
+        const SceneData* scene,
+        const std::string& requiredTagsCsv,
+        const std::string& excludedTagsCsv) {
+        if (!scene) return false;
+        const auto& actionDB = ActionDatabase::GetSingleton();
+        if (!SceneIsNonSexualForDance(scene, actionDB)) return false;
+
+        const auto excluded = SplitCsvLower(excludedTagsCsv);
+        for (const auto& tok : excluded) {
+            if (SceneMatchesSceneTagOrAction(scene, tok, actionDB)) {
+                return false;
+            }
+        }
+
+        const auto required = SplitCsvLower(requiredTagsCsv);
+        if (!required.empty()) {
+            for (const auto& tok : required) {
+                if (SceneMatchesSceneTagOrAction(scene, tok, actionDB)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        return SceneIsDanceScene(scene, actionDB);
     }
 
 }  // namespace OStimNavigator
