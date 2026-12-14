@@ -129,6 +129,53 @@ inline const std::unordered_map<std::string, std::string> kPositionDisplayNames 
     {"idle",           "idle"},
 };
 
+// ─── Canonical dance type suggestions & tag aliases ───────────────────────────
+// Used for OStimNetMetaData suggestions and normalizing raw third-party dance pack tags.
+
+inline const std::vector<std::string> kDanceTypes = {
+    "waltz",
+    "foxtrot",
+    "tango",
+    "salsa",
+    "bachata",
+    "ballet",
+    "slowdance",
+    "swing",
+    "flamenco",
+    "tavern",
+    "folk",
+    "bellydance",
+    "lapdance",
+    "pole",
+    "strip",
+    "twerk",
+    "grinding",
+    "shuffle",
+};
+
+inline const std::unordered_map<std::string, std::string> kDanceTypeAliases = {
+    { "slowfox",        "foxtrot"    },
+    { "slow foxtrot",   "foxtrot"    },
+    { "slow-foxtrot",   "foxtrot"    },
+    { "slowwaltz",      "waltz"      },
+    { "slow waltz",     "waltz"      },
+    { "slow-waltz",     "waltz"      },
+    { "vienese",        "waltz"      },
+    { "viennese",       "waltz"      },
+    { "viennesewaltz",  "waltz"      },
+    { "viennese waltz", "waltz"      },
+    { "lap dance",      "lapdance"   },
+    { "lap-dance",      "lapdance"   },
+    { "lap",            "lapdance"   },
+    { "belly dance",    "bellydance" },
+    { "belly-dance",    "bellydance" },
+    { "pole dance",     "pole"       },
+    { "poledance",      "pole"       },
+    { "slow dance",     "slowdance"  },
+    { "slow-dance",     "slowdance"  },
+    { "twerking",       "twerk"      },
+};
+
 // ─── Position canonical ID → common (pretty) name ──────────────────────────────
 // Only needed for positions whose well-known colloquial name differs from the
 // canonical key. PositionSentence uses this as the displayed label; the value in

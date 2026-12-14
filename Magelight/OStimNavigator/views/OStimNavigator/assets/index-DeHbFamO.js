@@ -193346,7 +193346,7 @@ ${json}
   );
   const getWorker$2 = () => getMode().then((mode2) => mode2.getWorker());
   function getMode() {
-    return __vitePreload(() => Promise.resolve().then(() => jsonMode), false ? __VITE_PRELOAD__ : void 0, _documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === "SCRIPT" && _documentCurrentScript.src || new URL("assets/index-BqCfqDqc.js", document.baseURI).href);
+    return __vitePreload(() => Promise.resolve().then(() => jsonMode), false ? __VITE_PRELOAD__ : void 0, _documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === "SCRIPT" && _documentCurrentScript.src || new URL("assets/index-DeHbFamO.js", document.baseURI).href);
   }
   languages.register({
     id: "json",
@@ -194526,7 +194526,8 @@ ${json}
       setSceneSuggestions: (sceneSuggestions) => set({ sceneSuggestions }),
       ostimNetSuggestions: {
         intents: ["platonic", "romantic", "transactional", "dom", "aggressive"],
-        positions: ["cowgirl", "reversecowgirl", "missionary", "doggy"]
+        positions: ["cowgirl", "reversecowgirl", "missionary", "doggy"],
+        danceTypes: ["waltz", "foxtrot", "tango", "salsa", "bachata", "ballet", "lapdance"]
       },
       setOStimNetSuggestions: (ostimNetSuggestions) => set({ ostimNetSuggestions })
     }))
@@ -199692,23 +199693,30 @@ if this field is filled you can also add the "priority", "description", "icon", 
     );
   }
   function OStimNetMetaTags({ sceneId }) {
-    const { intents, positions } = useNavigatorStore((state) => state.ostimNetSuggestions);
+    const { intents, positions, danceTypes = [] } = useNavigatorStore((state) => state.ostimNetSuggestions);
     const [intent, setIntent] = reactExports.useState("");
     const [selectedPositions, setSelectedPositions] = reactExports.useState([]);
     const [positionInput, setPositionInput] = reactExports.useState("");
     const [showSuggestions, setShowSuggestions] = reactExports.useState(false);
+    const [selectedDanceTypes, setSelectedDanceTypes] = reactExports.useState([]);
+    const [danceTypeInput, setDanceTypeInput] = reactExports.useState("");
+    const [showDanceSuggestions, setShowDanceSuggestions] = reactExports.useState(false);
     const [saveStatus, setSaveStatus] = reactExports.useState(null);
     const [saving, setSaving] = reactExports.useState(false);
     const positionInputRef = reactExports.useRef(null);
     const multiselectRef = reactExports.useRef(null);
+    const danceTypeInputRef = reactExports.useRef(null);
+    const danceMultiselectRef = reactExports.useRef(null);
     reactExports.useEffect(() => {
       async function loadMeta() {
         const meta = await requestSceneMetaAsync(sceneId);
         setIntent(meta.intent);
-        setSelectedPositions(meta.positions);
+        setSelectedPositions(meta.positions ?? []);
+        setSelectedDanceTypes(meta.danceTypes ?? []);
       }
       setIntent("");
       setSelectedPositions([]);
+      setSelectedDanceTypes([]);
       loadMeta();
     }, [sceneId]);
     function addPosition(value) {
@@ -199721,10 +199729,24 @@ if this field is filled you can also add the "priority", "description", "icon", 
     function removePosition(pos) {
       setSelectedPositions((prev) => prev.filter((p2) => p2 !== pos));
     }
+    function addDanceType(value) {
+      const trimmed = value.trim().toLowerCase();
+      if (trimmed && !selectedDanceTypes.includes(trimmed)) {
+        setSelectedDanceTypes((prev) => [...prev, trimmed]);
+      }
+      setDanceTypeInput("");
+    }
+    function removeDanceType(dt2) {
+      setSelectedDanceTypes((prev) => prev.filter((d2) => d2 !== dt2));
+    }
     async function handleSave() {
       setSaving(true);
       setSaveStatus(null);
-      const ok2 = await saveSceneMetaAsync(sceneId, { intent, positions: selectedPositions });
+      const ok2 = await saveSceneMetaAsync(sceneId, {
+        intent,
+        positions: selectedPositions,
+        danceTypes: selectedDanceTypes
+      });
       setSaving(false);
       setSaveStatus(ok2 ? "saved" : "failed");
       setTimeout(() => setSaveStatus(null), 3e3);
@@ -199820,6 +199842,68 @@ if this field is filled you can also add the "priority", "description", "icon", 
                     (p2) => !selectedPositions.includes(p2) && p2.includes(positionInput.toLowerCase())
                   ),
                   onSelect: addPosition
+                }
+              )
+            ]
+          }
+        )
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "ostimnet-field", children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { className: "ostimnet-label", children: "Dance Types" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs(
+          "div",
+          {
+            className: "ostimnet-multiselect",
+            ref: danceMultiselectRef,
+            onMouseDown: (e2) => {
+              if (e2.target !== danceTypeInputRef.current) e2.preventDefault();
+            },
+            onClick: () => {
+              var _a3;
+              return (_a3 = danceTypeInputRef.current) == null ? void 0 : _a3.focus();
+            },
+            children: [
+              selectedDanceTypes.map((dt2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { className: "ostimnet-chip", children: [
+                dt2,
+                /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "ostimnet-chip-remove", onMouseDown: (e2) => {
+                  e2.preventDefault();
+                  removeDanceType(dt2);
+                }, children: "✕" })
+              ] }, dt2)),
+              /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "input",
+                {
+                  ref: danceTypeInputRef,
+                  className: "ostimnet-chip-input",
+                  value: danceTypeInput,
+                  onChange: (e2) => setDanceTypeInput(e2.target.value),
+                  onFocus: () => setShowDanceSuggestions(true),
+                  onBlur: () => {
+                    setShowDanceSuggestions(false);
+                    if (danceTypeInput.trim()) addDanceType(danceTypeInput);
+                  },
+                  onKeyDown: (e2) => {
+                    if (e2.key === "Enter" || e2.key === ",") {
+                      e2.preventDefault();
+                      addDanceType(danceTypeInput);
+                    } else if (e2.key === "Backspace" && danceTypeInput === "" && selectedDanceTypes.length > 0) {
+                      removeDanceType(selectedDanceTypes[selectedDanceTypes.length - 1]);
+                    } else if (e2.key === "Escape") {
+                      setShowDanceSuggestions(false);
+                    }
+                  },
+                  placeholder: selectedDanceTypes.length === 0 ? "e.g. waltz, foxtrot, tango…" : "",
+                  autoComplete: "off",
+                  spellCheck: false
+                }
+              ),
+              showDanceSuggestions && /* @__PURE__ */ jsxRuntimeExports.jsx(
+                SuggestionsDropdown,
+                {
+                  items: danceTypes.filter(
+                    (dt2) => !selectedDanceTypes.includes(dt2) && dt2.includes(danceTypeInput.toLowerCase())
+                  ),
+                  onSelect: addDanceType
                 }
               )
             ]
@@ -201013,7 +201097,7 @@ if this field is filled you can also add the "priority", "description", "icon", 
           createWorker: () => new Worker(new URL(
             /* @vite-ignore */
             "" + new URL("json.worker-BaVg4bKs.js", document.currentScript && document.currentScript.tagName.toUpperCase() === "SCRIPT" && document.currentScript.src || document.baseURI).href,
-            _documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === "SCRIPT" && _documentCurrentScript.src || new URL("assets/index-BqCfqDqc.js", document.baseURI).href
+            _documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === "SCRIPT" && _documentCurrentScript.src || new URL("assets/index-DeHbFamO.js", document.baseURI).href
           ), { type: "module" }),
           label: this._defaults.languageId,
           // passed in to the create() method

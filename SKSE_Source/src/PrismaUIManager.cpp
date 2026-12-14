@@ -6,6 +6,7 @@
 #include "SceneDescriptionBuilder.h"
 #include "SceneDescriptionData.h"
 #include "SkyrimNetIntegration.h"
+#include "StringUtils.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <chrono>
@@ -1217,8 +1218,9 @@ namespace OStimNavigator {
         if (!IsViewValid()) return;
 
         nlohmann::json suggestions;
-        suggestions["intents"]   = kOStimNetIntents;
-        suggestions["positions"] = OStimNetMetaData::GetPositionSuggestions();
+        suggestions["intents"]    = kOStimNetIntents;
+        suggestions["positions"]  = OStimNetMetaData::GetPositionSuggestions();
+        suggestions["danceTypes"] = OStimNetMetaData::GetDanceTypeSuggestions();
 
         std::string json = suggestions.dump();
         InvokeScript(("updateOStimNetSuggestions(" + json + ")").c_str());
@@ -1237,11 +1239,13 @@ namespace OStimNavigator {
             const auto* meta = OStimNetMetaData::GetSingleton().GetSceneMeta(id);
             nlohmann::json result;
             if (meta) {
-                result["intent"]    = meta->intent;
-                result["positions"] = meta->positions;
+                result["intent"]     = meta->intent;
+                result["positions"]  = meta->positions;
+                result["danceTypes"] = meta->danceTypes;
             } else {
-                result["intent"]    = "";
-                result["positions"] = nlohmann::json::array();
+                result["intent"]     = "";
+                result["positions"]  = nlohmann::json::array();
+                result["danceTypes"] = nlohmann::json::array();
             }
             mgr.InvokeScript(("receiveSceneMeta(" + result.dump() + ")").c_str());
         });
@@ -1259,6 +1263,15 @@ namespace OStimNavigator {
             if (j.contains("positions") && j["positions"].is_array()) {
                 for (const auto& p : j["positions"]) {
                     if (p.is_string()) meta.positions.push_back(p.get<std::string>());
+                }
+            }
+            if (j.contains("danceTypes") && j["danceTypes"].is_array()) {
+                for (const auto& d : j["danceTypes"]) {
+                    if (d.is_string()) {
+                        std::string dt = d.get<std::string>();
+                        StringUtils::ToLower(dt);
+                        if (!dt.empty()) meta.danceTypes.push_back(std::move(dt));
+                    }
                 }
             }
         } catch (const std::exception& e) {

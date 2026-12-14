@@ -3,6 +3,7 @@
 #include "ActorPropertiesDatabase.h"
 #include "FurnitureDatabase.h"
 #include "OStimIntegration.h"
+#include "OStimNetMetaData.h"
 #include "PulloutSceneSearch.h"
 #include "SceneDescriptionData.h"
 #include "SceneFilter.h"
@@ -444,6 +445,7 @@ namespace OStimNavigator {
             bool danceNonSexualOnly = false;
             std::string danceRequiredTagsCsv;
             std::string danceExcludedTagsCsv;
+            std::string requiredDanceType;
         };
 
         bool ScenePassesTier(
@@ -453,6 +455,10 @@ namespace OStimNavigator {
             float currentAvgPostureTier = -1.0f) {
             if (tier.danceNonSexualOnly &&
                 !SceneRagDatabase::SceneMatchesDanceFilter(scene, tier.danceRequiredTagsCsv, tier.danceExcludedTagsCsv)) {
+                return false;
+            }
+            if (!tier.requiredDanceType.empty() &&
+                !SceneRagDatabase::SceneMatchesDanceType(scene, tier.requiredDanceType, tier.danceRequiredTagsCsv)) {
                 return false;
             }
             if (tier.danceOnly && !SceneIsDanceScene(scene, actionDB)) {
@@ -795,6 +801,7 @@ namespace OStimNavigator {
         const std::string queryTextLower = StringUtils::ToLowerCopy(j.value("queryText", ""));
         const std::string requiredTagsRaw = StringUtils::ToLowerCopy(j.value("requiredTags", ""));
         const std::string excludedTagsRaw = StringUtils::ToLowerCopy(j.value("excludedTags", ""));
+        const std::string danceTypeRaw    = StringUtils::ToLowerCopy(j.value("danceType", ""));
 
         std::unordered_set<std::string> visitedIds;
         std::string currentSceneIdLower = StringUtils::ToLowerCopy(j.value("currentSceneId", ""));
@@ -981,6 +988,37 @@ namespace OStimNavigator {
                 danceActionBlacklist = {"sexual"};
             }
             const std::unordered_set<std::string> tagBlacklist = {"dom", "aggressive"};
+
+            if (!danceTypeRaw.empty()) {
+                FilterTier tTypedIntent{};
+                tTypedIntent.actionBlacklist      = danceActionBlacklist;
+                tTypedIntent.sceneTagBlacklist    = tagBlacklist;
+                tTypedIntent.label                = "dance:type+nonSexual+intent";
+                tTypedIntent.danceNonSexualOnly   = true;
+                tTypedIntent.danceRequiredTagsCsv = requiredTagsRaw;
+                tTypedIntent.danceExcludedTagsCsv = excludedTagsRaw;
+                tTypedIntent.requiredDanceType    = danceTypeRaw;
+                ladder.push_back(tTypedIntent);
+
+                FilterTier tTyped{};
+                tTyped.label                = "dance:type+nonSexual";
+                tTyped.danceNonSexualOnly   = true;
+                tTyped.danceRequiredTagsCsv = requiredTagsRaw;
+                tTyped.danceExcludedTagsCsv = excludedTagsRaw;
+                tTyped.requiredDanceType    = danceTypeRaw;
+                ladder.push_back(tTyped);
+
+                if (!forceFurniture && !furnType.empty()) {
+                    FilterTier tTypedRelaxFurn{};
+                    tTypedRelaxFurn.allowRelaxedFurniture = true;
+                    tTypedRelaxFurn.label                 = "dance:type+relaxFurnitureToFloor";
+                    tTypedRelaxFurn.danceNonSexualOnly    = true;
+                    tTypedRelaxFurn.danceRequiredTagsCsv  = requiredTagsRaw;
+                    tTypedRelaxFurn.danceExcludedTagsCsv  = excludedTagsRaw;
+                    tTypedRelaxFurn.requiredDanceType     = danceTypeRaw;
+                    ladder.push_back(tTypedRelaxFurn);
+                }
+            }
 
             FilterTier tStrictNonSex{};
             tStrictNonSex.actionBlacklist      = danceActionBlacklist;
@@ -1497,6 +1535,90 @@ namespace OStimNavigator {
         }
 
         return SceneIsDanceScene(scene, actionDB);
+    }
+
+    namespace {
+        std::string NormalizeDanceTypeToken(const std::string& raw) {
+            std::string tok = StringUtils::ToLowerCopy(raw);
+            size_t start = tok.find_first_not_of(" \t\r\n");
+            if (start == std::string::npos) return {};
+            size_t end = tok.find_last_not_of(" \t\r\n");
+            tok = tok.substr(start, end - start + 1);
+            auto it = OStimNavigatorAPI::kDanceTypeAliases.find(tok);
+            if (it != OStimNavigatorAPI::kDanceTypeAliases.end()) {
+                return it->second;
+            }
+            return tok;
+        }
+
+        const std::unordered_set<std::string>& GenericNonDanceStyleTags() {
+            static const std::unordered_set<std::string> kGeneric = {
+                "dance", "dancing", "ballroom",
+                "mf", "fm", "ff", "mm", "fff", "mmm", "fmm", "ffm", "solo", "futa",
+                "straight", "gay", "lesbian",
+                "romantic", "platonic", "lustful", "transactional", "dom", "aggressive", "femdom",
+                "idle", "intro", "standing", "sitting", "kneeling", "lying",
+                "behind", "facing", "facingaway",
+                "sex", "sexual", "sfw", "nsfw", "softcore",
+            };
+            return kGeneric;
+        }
+    }  // namespace
+
+    std::vector<std::string> SceneRagDatabase::GetSceneDanceTypes(
+        const SceneData* scene,
+        const std::string& requiredTagsCsv) {
+        std::vector<std::string> out;
+        if (!scene) return out;
+
+        std::unordered_set<std::string> seen;
+        auto addType = [&](const std::string& raw) {
+            std::string norm = NormalizeDanceTypeToken(raw);
+            if (!norm.empty() && seen.insert(norm).second) {
+                out.push_back(std::move(norm));
+            }
+        };
+
+        // 1. Prefer curated danceTypes from OStimNetMetaData.json when present.
+        if (const auto* meta = OStimNetMetaData::GetSingleton().GetSceneMeta(scene->id)) {
+            if (!meta->danceTypes.empty()) {
+                for (const auto& dt : meta->danceTypes) {
+                    addType(dt);
+                }
+                return out;
+            }
+        }
+
+        // 2. Fallback: extract distinctive non-generic tags from the scene's own OStim tags.
+        const auto& genericTags = GenericNonDanceStyleTags();
+        std::unordered_set<std::string> requiredSet;
+        for (const auto& tok : SplitCsvLower(requiredTagsCsv)) {
+            requiredSet.insert(tok);
+        }
+
+        for (const auto& rawTag : scene->tags) {
+            const std::string low = StringUtils::ToLowerCopy(rawTag);
+            if (low.empty() || genericTags.count(low) || requiredSet.count(low)) {
+                continue;
+            }
+            addType(low);
+        }
+        return out;
+    }
+
+    bool SceneRagDatabase::SceneMatchesDanceType(
+        const SceneData* scene,
+        const std::string& danceTypeLower,
+        const std::string& requiredTagsCsv) {
+        if (!scene || danceTypeLower.empty()) return false;
+        const std::string target = NormalizeDanceTypeToken(danceTypeLower);
+        if (target.empty()) return false;
+
+        const auto types = GetSceneDanceTypes(scene, requiredTagsCsv);
+        for (const auto& t : types) {
+            if (t == target) return true;
+        }
+        return false;
     }
 
 }  // namespace OStimNavigator

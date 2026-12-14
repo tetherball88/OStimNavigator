@@ -87,6 +87,7 @@ export function saveCustomDescription(sceneId: string, description: string): voi
 export interface SceneMeta {
     intent: string
     positions: string[]
+    danceTypes?: string[]
 }
 
 let _pendingSceneMetaResolve: ((meta: SceneMeta) => void) | null = null

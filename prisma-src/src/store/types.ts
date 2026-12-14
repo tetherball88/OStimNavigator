@@ -10,6 +10,7 @@ export interface SceneSuggestions {
 export interface OStimNetSuggestions {
     intents: string[]
     positions: string[]
+    danceTypes?: string[]
 }
 
 export interface CurrentThreadData {

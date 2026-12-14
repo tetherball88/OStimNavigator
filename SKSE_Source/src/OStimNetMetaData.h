@@ -16,8 +16,9 @@ namespace OStimNavigator {
     };
 
     struct SceneMeta {
-        std::string intent;                // "platonic"|"romantic"|"lustful"|"transactional"|"dom"|"aggressive"
-        std::vector<std::string> positions; // list of position strings
+        std::string intent;                  // "platonic"|"romantic"|"lustful"|"transactional"|"dom"|"aggressive"
+        std::vector<std::string> positions;  // list of position strings
+        std::vector<std::string> danceTypes; // list of dance style/type strings (e.g. "waltz", "foxtrot")
     };
 
     class OStimNetMetaData {
@@ -76,6 +77,9 @@ namespace OStimNavigator {
 
         // The canonical list of position strings used for suggestions and auto-population.
         static const std::vector<std::string>& GetPositionSuggestions();
+
+        // The canonical list of dance type strings used for suggestions in OStimNavigator UI.
+        static const std::vector<std::string>& GetDanceTypeSuggestions();
 
         // Stats
         size_t GetDescriptionCount() const { return m_descriptions.size(); }

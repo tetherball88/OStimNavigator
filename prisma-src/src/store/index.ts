@@ -67,6 +67,7 @@ export const useNavigatorStore = create<StoreState>()(
         ostimNetSuggestions: {
             intents: ['platonic', 'romantic', 'transactional', 'dom', 'aggressive'],
             positions: ['cowgirl', 'reversecowgirl', 'missionary', 'doggy'],
+            danceTypes: ['waltz', 'foxtrot', 'tango', 'salsa', 'bachata', 'ballet', 'lapdance'],
         },
         setOStimNetSuggestions: (ostimNetSuggestions) => set({ ostimNetSuggestions }),
     }))

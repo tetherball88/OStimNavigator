@@ -785,3 +785,40 @@ bool ONavHasMatchingDanceScenes(const char* requiredTagsCsv, const char* exclude
     }
     return false;
 }
+
+extern "C" __declspec(dllexport)
+const char* ONavGetMatchingDanceTypes(
+    const char* requiredTagsCsv,
+    const char* excludedTagsCsv,
+    uint32_t actorCount,
+    const char* excludeSceneId) {
+    static std::string result;
+    result = "[]";
+    auto& sceneDB = OStimNavigator::SceneDatabase::GetSingleton();
+    if (!sceneDB.IsLoaded()) return result.c_str();
+
+    const std::string req = requiredTagsCsv ? requiredTagsCsv : "";
+    const std::string exc = excludedTagsCsv ? excludedTagsCsv : "";
+    std::string exclScene = excludeSceneId ? excludeSceneId : "";
+    OStimNavigator::StringUtils::ToLower(exclScene);
+
+    std::set<std::string> danceTypes;
+    for (const auto* scene : sceneDB.GetAllScenes()) {
+        if (!scene || scene->isTransition) continue;
+        if (actorCount > 0 && scene->actorCount != actorCount) continue;
+        if (!exclScene.empty() && OStimNavigator::StringUtils::ToLowerCopy(scene->id) == exclScene) continue;
+        if (!OStimNavigator::SceneRagDatabase::SceneMatchesDanceFilter(scene, req, exc)) continue;
+
+        const auto types = OStimNavigator::SceneRagDatabase::GetSceneDanceTypes(scene, req);
+        for (const auto& t : types) {
+            if (!t.empty()) danceTypes.insert(t);
+        }
+    }
+
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& t : danceTypes) {
+        arr.push_back(t);
+    }
+    result = arr.dump();
+    return result.c_str();
+}

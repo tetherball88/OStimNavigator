@@ -18,6 +18,10 @@ namespace OStimNavigator {
         return kPositions;
     }
 
+    /*static*/ const std::vector<std::string>& OStimNetMetaData::GetDanceTypeSuggestions() {
+        return kDanceTypes;
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
 
     void OStimNetMetaData::LoadDescriptions() {
@@ -306,6 +310,15 @@ namespace OStimNavigator {
                         if (p.is_string()) meta.positions.push_back(p.get<std::string>());
                     }
                 }
+                if (entry.contains("danceTypes") && entry["danceTypes"].is_array()) {
+                    for (const auto& d : entry["danceTypes"]) {
+                        if (d.is_string()) {
+                            std::string dt = d.get<std::string>();
+                            StringUtils::ToLower(dt);
+                            if (!dt.empty()) meta.danceTypes.push_back(std::move(dt));
+                        }
+                    }
+                }
                 m_sceneMeta[id] = std::move(meta);
             }
 
@@ -352,6 +365,11 @@ namespace OStimNavigator {
         // Upsert the entry (preserve existing keys inside the object).
         j[id]["intent"]    = meta.intent;
         j[id]["positions"] = meta.positions;
+        if (!meta.danceTypes.empty()) {
+            j[id]["danceTypes"] = meta.danceTypes;
+        } else if (j[id].contains("danceTypes")) {
+            j[id].erase("danceTypes");
+        }
 
         std::error_code ec;
         std::filesystem::create_directories(filePath.parent_path(), ec);
@@ -425,7 +443,10 @@ namespace OStimNavigator {
             if (matched.empty()) continue;
 
             SceneMeta meta;
-            if (existing) meta.intent = existing->intent;  // preserve existing intent if any
+            if (existing) {
+                meta.intent = existing->intent;          // preserve existing intent if any
+                meta.danceTypes = existing->danceTypes;  // preserve existing danceTypes if any
+            }
             meta.positions = std::move(matched);
 
             if (SaveSceneMeta(scene->id, meta)) {
@@ -550,6 +571,11 @@ namespace OStimNavigator {
 
             j[id]["intent"]    = meta.intent;
             j[id]["positions"] = meta.positions;
+            if (!meta.danceTypes.empty()) {
+                j[id]["danceTypes"] = meta.danceTypes;
+            } else if (j[id].contains("danceTypes")) {
+                j[id].erase("danceTypes");
+            }
 
             auto fail = [&](const std::string& msg) {
                 SKSE::log::error("{}", msg);

@@ -85,16 +85,21 @@ interface OStimNetMetaTagsProps {
 }
 
 export function OStimNetMetaTags({ sceneId }: OStimNetMetaTagsProps) {
-    const { intents, positions } = useNavigatorStore(state => state.ostimNetSuggestions)
+    const { intents, positions, danceTypes = [] } = useNavigatorStore(state => state.ostimNetSuggestions)
 
     const [intent, setIntent] = useState('')
     const [selectedPositions, setSelectedPositions] = useState<string[]>([])
     const [positionInput, setPositionInput] = useState('')
     const [showSuggestions, setShowSuggestions] = useState(false)
+    const [selectedDanceTypes, setSelectedDanceTypes] = useState<string[]>([])
+    const [danceTypeInput, setDanceTypeInput] = useState('')
+    const [showDanceSuggestions, setShowDanceSuggestions] = useState(false)
     const [saveStatus, setSaveStatus] = useState<'saved' | 'failed' | null>(null)
     const [saving, setSaving] = useState(false)
     const positionInputRef = useRef<HTMLInputElement>(null)
     const multiselectRef = useRef<HTMLDivElement>(null)
+    const danceTypeInputRef = useRef<HTMLInputElement>(null)
+    const danceMultiselectRef = useRef<HTMLDivElement>(null)
 
     // Load meta whenever the scene changes
     useEffect(() => {
@@ -102,10 +107,12 @@ export function OStimNetMetaTags({ sceneId }: OStimNetMetaTagsProps) {
         async function loadMeta() {
             const meta = await requestSceneMetaAsync(sceneId)
             setIntent(meta.intent)
-            setSelectedPositions(meta.positions)
+            setSelectedPositions(meta.positions ?? [])
+            setSelectedDanceTypes(meta.danceTypes ?? [])
         }
         setIntent('')
         setSelectedPositions([])
+        setSelectedDanceTypes([])
         loadMeta()
     }, [sceneId])
 
@@ -121,10 +128,26 @@ export function OStimNetMetaTags({ sceneId }: OStimNetMetaTagsProps) {
         setSelectedPositions(prev => prev.filter(p => p !== pos))
     }
 
+    function addDanceType(value: string) {
+        const trimmed = value.trim().toLowerCase()
+        if (trimmed && !selectedDanceTypes.includes(trimmed)) {
+            setSelectedDanceTypes(prev => [...prev, trimmed])
+        }
+        setDanceTypeInput('')
+    }
+
+    function removeDanceType(dt: string) {
+        setSelectedDanceTypes(prev => prev.filter(d => d !== dt))
+    }
+
     async function handleSave() {
         setSaving(true)
         setSaveStatus(null)
-        const ok = DEV ? true : await saveSceneMetaAsync(sceneId, { intent, positions: selectedPositions })
+        const ok = DEV ? true : await saveSceneMetaAsync(sceneId, {
+            intent,
+            positions: selectedPositions,
+            danceTypes: selectedDanceTypes,
+        })
         setSaving(false)
         setSaveStatus(ok ? 'saved' : 'failed')
         setTimeout(() => setSaveStatus(null), 3000)
@@ -210,6 +233,55 @@ export function OStimNetMetaTags({ sceneId }: OStimNetMetaTagsProps) {
                                 p.includes(positionInput.toLowerCase())
                             )}
                             onSelect={addPosition}
+                        />
+                    )}
+                </div>
+            </div>
+
+            <div className="ostimnet-field">
+                <label className="ostimnet-label">Dance Types</label>
+                <div
+                    className="ostimnet-multiselect"
+                    ref={danceMultiselectRef}
+                    onMouseDown={e => {
+                        if (e.target !== danceTypeInputRef.current) e.preventDefault()
+                    }}
+                    onClick={() => danceTypeInputRef.current?.focus()}
+                >
+                    {selectedDanceTypes.map(dt => (
+                        <span key={dt} className="ostimnet-chip">
+                            {dt}
+                            <button className="ostimnet-chip-remove" onMouseDown={e => { e.preventDefault(); removeDanceType(dt) }}>✕</button>
+                        </span>
+                    ))}
+                    <input
+                        ref={danceTypeInputRef}
+                        className="ostimnet-chip-input"
+                        value={danceTypeInput}
+                        onChange={e => setDanceTypeInput(e.target.value)}
+                        onFocus={() => setShowDanceSuggestions(true)}
+                        onBlur={() => { setShowDanceSuggestions(false); if (danceTypeInput.trim()) addDanceType(danceTypeInput) }}
+                        onKeyDown={e => {
+                            if (e.key === 'Enter' || e.key === ',') {
+                                e.preventDefault()
+                                addDanceType(danceTypeInput)
+                            } else if (e.key === 'Backspace' && danceTypeInput === '' && selectedDanceTypes.length > 0) {
+                                removeDanceType(selectedDanceTypes[selectedDanceTypes.length - 1])
+                            } else if (e.key === 'Escape') {
+                                setShowDanceSuggestions(false)
+                            }
+                        }}
+                        placeholder={selectedDanceTypes.length === 0 ? 'e.g. waltz, foxtrot, tango…' : ''}
+                        autoComplete="off"
+                        spellCheck={false}
+                    />
+                    {showDanceSuggestions && (
+                        <SuggestionsDropdown
+                            items={danceTypes.filter(dt =>
+                                !selectedDanceTypes.includes(dt) &&
+                                dt.includes(danceTypeInput.toLowerCase())
+                            )}
+                            onSelect={addDanceType}
                         />
                     )}
                 </div>

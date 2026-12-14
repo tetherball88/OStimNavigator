@@ -97,6 +97,18 @@ namespace OStimNavigator {
             const std::string& requiredTagsCsv,
             const std::string& excludedTagsCsv);
 
+        // Resolve canonical dance type tags for a scene: prefers curated OStimNetMetaData::danceTypes
+        // when present, otherwise extracts distinctive non-generic scene->tags normalized via kDanceTypeAliases.
+        static std::vector<std::string> GetSceneDanceTypes(
+            const SceneData* scene,
+            const std::string& requiredTagsCsv = "");
+
+        // True if any resolved dance type for `scene` equals `danceTypeLower` (or its canonical alias).
+        static bool SceneMatchesDanceType(
+            const SceneData* scene,
+            const std::string& danceTypeLower,
+            const std::string& requiredTagsCsv = "");
+
     private:
         SceneRagDatabase() = default;
         ~SceneRagDatabase() = default;
