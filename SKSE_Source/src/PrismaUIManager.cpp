@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <chrono>
+#include <cwctype>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -213,24 +214,48 @@ namespace OStimNavigator {
 
         if (shouldFocus) {
             magelight->RaiseView(view);
-            std::uint32_t flags = MAGELIGHT_API::kUIModeFlagNone;
+            const auto currentOwner = magelight->GetUIModeOwner();
+            const bool handoffFromOther = (currentOwner != 0 && currentOwner != modId);
+
+            std::uint32_t flags = handoffFromOther ? MAGELIGHT_API::kUIModeFlagQueue : MAGELIGHT_API::kUIModeFlagNone;
             if (magelight->hostVersionNumber >= 10100 && magelight->QueryCapability("uimodecancel") == 1) {
                 flags |= MAGELIGHT_API::kUIModeFlagReclaim;
             }
+            const uint64_t reqSeq = ++focusRequestSeq;
             auto res = magelight->RequestUIMode(view, flags);
             if (res != MAGELIGHT_API::Result::Ok) {
+                exitOnNextUIModeEnter.store(false);
                 SKSE::log::warn("Magelight RequestUIMode refused ({}): {}",
                     static_cast<int>(res), magelight->GetLastErrorMessage(modId));
+            } else if (handoffFromOther) {
+                std::thread([this, reqSeq]() {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                    PostToGameThread([this, reqSeq]() {
+                        if (focusRequestSeq.load() != reqSeq || HasFocus()) {
+                            return;
+                        }
+                        exitOnNextUIModeEnter.store(false);
+                        if (magelight) {
+                            if (magelight->hostVersionNumber >= 10100 && magelight->QueryCapability("uimodecancel") == 1) {
+                                magelight->CancelUIModeRequest(modId);
+                            } else {
+                                magelight->ReleaseUIMode(modId);
+                            }
+                        }
+                    });
+                }).detach();
             }
-            SyncConsoleLayering();
         } else {
+            ++focusRequestSeq;
+            exitOnNextUIModeEnter.store(false);
+            FlushForwardedKeys();
             if (magelight->hostVersionNumber >= 10100 && magelight->QueryCapability("uimodecancel") == 1) {
                 magelight->CancelUIModeRequest(modId);
             }
             magelight->ReleaseUIMode(modId);
             hasUIMode.store(false);
+            hasKeyFocus.store(false);
             SetGamePaused(false);
-            SyncConsoleLayering();
         }
     }
 
@@ -247,7 +272,7 @@ namespace OStimNavigator {
         RE::InputEvent* const* a_event,
         RE::BSTEventSource<RE::InputEvent*>* /*a_source*/)
     {
-        if (!a_event || !*a_event || !IsViewValid() || !isCurrentlyVisible || HasFocus()) {
+        if (!a_event || !*a_event || !IsViewValid() || !isCurrentlyVisible || HasFocus() || hasKeyFocus.load()) {
             return RE::BSEventNotifyControl::kContinue;
         }
 
@@ -260,13 +285,11 @@ namespace OStimNavigator {
             if (button->GetDevice() != RE::INPUT_DEVICE::kKeyboard) continue;
             if (button->GetIDCode() != hotkeyCode) continue;
 
-            // Only act when the player is in an active OStim scene.
-            auto* iface = OStimIntegration::GetSingleton().GetThreadInterface();
-            if (!iface) continue;
-            const uint32_t INVALID_THREAD = static_cast<uint32_t>(-1);
-            if (iface->GetPlayerThreadID() == INVALID_THREAD) continue;
-
+            if (!TryConsumeFocusDebounce()) {
+                break;
+            }
             SKSE::log::debug("PrismaUIManager: hotkey SetFocus(true) (view={})", view);
+            exitOnNextUIModeEnter.store(false);
             SetFocus(true);
             break;
         }
@@ -274,26 +297,21 @@ namespace OStimNavigator {
         return RE::BSEventNotifyControl::kContinue;
     }
 
-    RE::BSEventNotifyControl PrismaUIManager::ProcessEvent(
-        const RE::MenuOpenCloseEvent* a_event,
-        RE::BSTEventSource<RE::MenuOpenCloseEvent>* /*a_source*/)
-    {
-        if (!a_event) {
-            return RE::BSEventNotifyControl::kContinue;
+    bool PrismaUIManager::TryConsumeFocusDebounce(int64_t windowMs) {
+        const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const int64_t prev = lastFocusToggleMs.load(std::memory_order_relaxed);
+        if (prev > 0 && (now - prev) < windowMs) {
+            return false;
         }
-
-        const std::string_view name = a_event->menuName.c_str() ? a_event->menuName.c_str() : "";
-        if (name == RE::Console::MENU_NAME || name == "MagelightOverlay" || name == "MagelightFocus") {
-            SyncConsoleLayering();
-        }
-
-        return RE::BSEventNotifyControl::kContinue;
+        lastFocusToggleMs.store(now, std::memory_order_relaxed);
+        return true;
     }
 
     void PrismaUIManager::SetGamePaused(bool pause) {
         desiredGamePause.store(pause);
         PostToGameThread([this]() {
-            const bool wantPause = desiredGamePause.load() && isCurrentlyVisible && hasUIMode.load();
+            const bool wantPause = desiredGamePause.load() && isCurrentlyVisible && (hasUIMode.load() || hasKeyFocus.load());
             if (wantPause == appliedGamePause) {
                 return;
             }
@@ -309,49 +327,6 @@ namespace OStimNavigator {
                 }
                 SKSE::log::debug("PrismaUIManager: game pause -> {} (numPausesGame={})",
                     appliedGamePause, ui->numPausesGame);
-            }
-        });
-    }
-
-    void PrismaUIManager::SyncConsoleLayering() {
-        PostToGameThread([this]() {
-            auto* ui = RE::UI::GetSingleton();
-            if (!ui) return;
-
-            auto overlayMenu = ui->GetMenu("MagelightOverlay");
-            auto consoleMenu = ui->GetMenu(RE::Console::MENU_NAME);
-
-            // Render MagelightOverlay above Skyrim's native Console (depth 12, below Cursor Menu at 13)
-            // whenever OStim Navigator is visible, and restore Magelight's default (9) when hidden.
-            if (overlayMenu) {
-                overlayMenu->depthPriority = isCurrentlyVisible ? 12 : 9;
-            }
-
-            if (consoleMenu) {
-                consoleMenu->depthPriority = (isCurrentlyVisible && HasFocus()) ? 9 : 12;
-            }
-
-            if (overlayMenu && consoleMenu) {
-                std::ptrdiff_t overlayIdx = -1;
-                std::ptrdiff_t consoleIdx = -1;
-                for (std::uint32_t i = 0; i < ui->menuStack.size(); ++i) {
-                    if (ui->menuStack[i].get() == overlayMenu.get()) {
-                        overlayIdx = static_cast<std::ptrdiff_t>(i);
-                    } else if (ui->menuStack[i].get() == consoleMenu.get()) {
-                        consoleIdx = static_cast<std::ptrdiff_t>(i);
-                    }
-                }
-                if (isCurrentlyVisible && overlayIdx >= 0 && consoleIdx >= 0 && overlayIdx < consoleIdx) {
-                    std::rotate(
-                        ui->menuStack.begin() + overlayIdx,
-                        ui->menuStack.begin() + overlayIdx + 1,
-                        ui->menuStack.begin() + consoleIdx + 1);
-                } else if (!isCurrentlyVisible && overlayIdx >= 0 && consoleIdx >= 0 && overlayIdx > consoleIdx) {
-                    std::rotate(
-                        ui->menuStack.begin() + consoleIdx,
-                        ui->menuStack.begin() + overlayIdx,
-                        ui->menuStack.begin() + overlayIdx + 1);
-                }
             }
         });
     }
@@ -456,10 +431,6 @@ namespace OStimNavigator {
             SKSE::log::debug("PrismaUIManager: registered OStim thread event callback");
         }
 
-        if (auto* ui = RE::UI::GetSingleton()) {
-            ui->AddEventSink<RE::MenuOpenCloseEvent>(this);
-        }
-
         StartListeningInput();
     }
 
@@ -475,7 +446,6 @@ namespace OStimNavigator {
         if (!HasFocus()) {
             SetFocus(true);
         }
-        SyncConsoleLayering();
 
         if (!domReady) {
             pendingShowOnDomReady = true;
@@ -514,11 +484,11 @@ namespace OStimNavigator {
             magelight->CancelUIModeRequest(modId);
         }
 
+        FlushForwardedKeys();
         InvokeScript("hideNavigator()");
         magelight->ShowView(view, false);
         isCurrentlyVisible = false;
         SetGamePaused(false);
-        SyncConsoleLayering();
     }
 
     void PrismaUIManager::UpdateSceneSuggestions() {
@@ -653,13 +623,15 @@ namespace OStimNavigator {
 
             case MAGELIGHT_API::Event::UIModeEntered: {
                 if (ev->view == mgr->view) {
+                    if (mgr->exitOnNextUIModeEnter.exchange(false)) {
+                        mgr->SetFocus(false);
+                        break;
+                    }
                     mgr->hasUIMode.store(true);
                     mgr->hasKeyFocus.store(true);
-                    SKSE::log::debug("Magelight UI mode entered for OStim Navigator (view={})", ev->view);
+                    SKSE::log::info("Magelight UI mode entered for OStim Navigator (view={})", ev->view);
                     if (!mgr->isCurrentlyVisible) {
                         mgr->Hide();
-                    } else {
-                        mgr->SyncConsoleLayering();
                     }
                 }
                 break;
@@ -667,12 +639,26 @@ namespace OStimNavigator {
 
             case MAGELIGHT_API::Event::UIModeExited:
             case MAGELIGHT_API::Event::UIModeRefused: {
+                mgr->exitOnNextUIModeEnter.store(false);
                 mgr->hasUIMode.store(false);
                 mgr->hasKeyFocus.store(false);
+                mgr->FlushForwardedKeys();
                 mgr->SetGamePaused(false);
-                mgr->SyncConsoleLayering();
-                SKSE::log::debug("Magelight UI mode exited/refused (view={}, detail='{}')",
+                SKSE::log::info("Magelight UI mode exited/refused for OStim Navigator (view={}, detail='{}')",
                     ev->view, ev->detail ? ev->detail : "");
+                break;
+            }
+
+            case MAGELIGHT_API::Event::FocusDenied: {
+                SKSE::log::info("Magelight FocusDenied for OStim Navigator (view={}, requested by '{}') — yielding UI mode",
+                    ev->view, ev->detail ? ev->detail : "");
+                mgr->FlushForwardedKeys();
+                mgr->SetFocus(false);
+                break;
+            }
+
+            case MAGELIGHT_API::Event::DisplayResized: {
+                mgr->SyncViewBounds();
                 break;
             }
 
@@ -688,6 +674,7 @@ namespace OStimNavigator {
             case MAGELIGHT_API::Event::KeyFocusLost: {
                 if (ev->view == mgr->view) {
                     mgr->hasKeyFocus.store(false);
+                    mgr->FlushForwardedKeys();
                     mgr->SetGamePaused(false);
                     SKSE::log::debug("Magelight key focus lost for OStim Navigator (view={}, to={}, mod='{}')",
                         ev->view, ev->x, ev->detail ? ev->detail : "");
@@ -703,8 +690,8 @@ namespace OStimNavigator {
                 mgr->isCurrentlyVisible = false;
                 mgr->pendingShowOnDomReady = false;
                 mgr->domReady = false;
+                mgr->FlushForwardedKeys();
                 mgr->SetGamePaused(false);
-                mgr->SyncConsoleLayering();
                 if (ev->type == MAGELIGHT_API::Event::ViewDestroyed && ev->view == mgr->view) {
                     mgr->view = 0;
                 }
@@ -861,8 +848,95 @@ namespace OStimNavigator {
     void PrismaUIManager::OnToggleFocus(const char* /*unused*/) {
         PostToGameThread([]() {
             auto& mgr = PrismaUIManager::GetSingleton();
-            if (mgr.IsViewValid()) {
-                mgr.SetFocus(!mgr.HasFocus());
+            if (!mgr.IsViewValid() || !mgr.TryConsumeFocusDebounce()) {
+                return;
+            }
+            if (mgr.HasFocus()) {
+                mgr.SetFocus(false);
+            } else if (mgr.hasKeyFocus.load()) {
+                mgr.exitOnNextUIModeEnter.store(true);
+                mgr.SetFocus(true);
+            } else {
+                mgr.exitOnNextUIModeEnter.store(false);
+                mgr.SetFocus(true);
+            }
+        });
+    }
+
+    void PrismaUIManager::SendSyntheticKeyToOStimSinks(uint32_t scanCode, bool isDown) {
+        auto* dm = RE::BSInputDeviceManager::GetSingleton();
+        if (!dm || scanCode == 0) return;
+
+        auto* btn = RE::ButtonEvent::Create(
+            RE::INPUT_DEVICE::kKeyboard,
+            RE::BSFixedString(""),
+            scanCode,
+            isDown ? 1.0f : 0.0f,
+            isDown ? 0.0f : 0.1f);
+        if (!btn) return;
+
+        // Snapshot sinks instead of calling dm->SendEvent(&ev), because Magelight's
+        // InputSink unlinks keyboard events while UI mode is active. Restrict delivery
+        // strictly to OStim* plugin sinks so third-party input hooks never receive
+        // synthetic key presses while Magelight owns keyboard input.
+        std::vector<RE::BSTEventSink<RE::InputEvent*>*> sinks;
+        {
+            RE::BSSpinLockGuard locker(dm->lock);
+            sinks.reserve(dm->sinks.size());
+            for (auto* s : dm->sinks) {
+                if (s) {
+                    sinks.push_back(s);
+                }
+            }
+        }
+
+        auto* selfSink = static_cast<RE::BSTEventSink<RE::InputEvent*>*>(&PrismaUIManager::GetSingleton());
+
+        for (auto* sink : sinks) {
+            if (!sink || sink == selfSink) continue;
+
+            const void* vtbl = *reinterpret_cast<const void* const*>(sink);
+            HMODULE hSinkMod = nullptr;
+            if (!GetModuleHandleExW(
+                    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    reinterpret_cast<LPCWSTR>(vtbl),
+                    &hSinkMod) || !hSinkMod) {
+                continue;
+            }
+
+            wchar_t modPath[MAX_PATH]{};
+            const DWORD len = GetModuleFileNameW(hSinkMod, modPath, MAX_PATH);
+            if (len == 0 || len >= MAX_PATH) {
+                continue;
+            }
+            std::wstring baseName = std::filesystem::path(modPath).filename().wstring();
+            std::transform(baseName.begin(), baseName.end(), baseName.begin(),
+                [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+            if (!baseName.starts_with(L"ostim")) {
+                continue;
+            }
+
+            btn->next = nullptr;
+            RE::InputEvent* ev = btn;
+            sink->ProcessEvent(&ev, dm);
+        }
+
+        RE::free(btn);
+    }
+
+    void PrismaUIManager::FlushForwardedKeys() {
+        std::vector<uint32_t> held;
+        {
+            std::lock_guard<std::mutex> lk(forwardedKeysMutex);
+            if (activeForwardedScanCodes.empty()) {
+                return;
+            }
+            held.assign(activeForwardedScanCodes.begin(), activeForwardedScanCodes.end());
+            activeForwardedScanCodes.clear();
+        }
+        PostToGameThread([held = std::move(held)]() {
+            for (uint32_t code : held) {
+                SendSyntheticKeyToOStimSinks(code, false);
             }
         });
     }
@@ -883,56 +957,20 @@ namespace OStimNavigator {
 
         if (scanCode == 0) return;
 
+        auto& mgr = PrismaUIManager::GetSingleton();
+        {
+            std::lock_guard<std::mutex> lk(mgr.forwardedKeysMutex);
+            if (isDown) {
+                mgr.activeForwardedScanCodes.insert(scanCode);
+            } else {
+                if (mgr.activeForwardedScanCodes.erase(scanCode) == 0) {
+                    return;
+                }
+            }
+        }
+
         PostToGameThread([scanCode, isDown]() {
-            auto* dm = RE::BSInputDeviceManager::GetSingleton();
-            if (!dm) return;
-
-            auto* btn = RE::ButtonEvent::Create(
-                RE::INPUT_DEVICE::kKeyboard,
-                RE::BSFixedString(""),
-                scanCode,
-                isDown ? 1.0f : 0.0f,
-                isDown ? 0.0f : 0.1f);
-            if (!btn) return;
-
-            // Snapshot sinks instead of calling dm->SendEvent(&ev), because
-            // Magelight's InputSink unlinks every keyboard event in-place while
-            // any view holds UI mode before downstream mod sinks (OStimPrism) run.
-            std::vector<RE::BSTEventSink<RE::InputEvent*>*> sinks;
-            {
-                RE::BSSpinLockGuard locker(dm->lock);
-                sinks.reserve(dm->sinks.size());
-                for (auto* s : dm->sinks) {
-                    if (s) {
-                        sinks.push_back(s);
-                    }
-                }
-            }
-
-            auto* selfSink = static_cast<RE::BSTEventSink<RE::InputEvent*>*>(&PrismaUIManager::GetSingleton());
-            HMODULE hGame = GetModuleHandleW(nullptr);
-            HMODULE hMagelight = GetModuleHandleW(L"Magelight.dll");
-
-            for (auto* sink : sinks) {
-                if (!sink || sink == selfSink) continue;
-
-                const void* vtbl = *reinterpret_cast<const void* const*>(sink);
-                HMODULE hSinkMod = nullptr;
-                if (GetModuleHandleExW(
-                        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                        reinterpret_cast<LPCWSTR>(vtbl),
-                        &hSinkMod)) {
-                    if (hSinkMod == hGame || (hMagelight && hSinkMod == hMagelight)) {
-                        continue;
-                    }
-                }
-
-                btn->next = nullptr;
-                RE::InputEvent* ev = btn;
-                sink->ProcessEvent(&ev, dm);
-            }
-
-            RE::free(btn);
+            SendSyntheticKeyToOStimSinks(scanCode, isDown);
         });
     }
 

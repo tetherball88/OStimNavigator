@@ -193346,7 +193346,7 @@ ${json}
   );
   const getWorker$2 = () => getMode().then((mode2) => mode2.getWorker());
   function getMode() {
-    return __vitePreload(() => Promise.resolve().then(() => jsonMode), false ? __VITE_PRELOAD__ : void 0, _documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === "SCRIPT" && _documentCurrentScript.src || new URL("assets/index-Qc9lyAks.js", document.baseURI).href);
+    return __vitePreload(() => Promise.resolve().then(() => jsonMode), false ? __VITE_PRELOAD__ : void 0, _documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === "SCRIPT" && _documentCurrentScript.src || new URL("assets/index-BqCfqDqc.js", document.baseURI).href);
   }
   languages.register({
     id: "json",
@@ -200764,9 +200764,18 @@ if this field is filled you can also add the "priority", "description", "icon", 
     const [pressedKey, setPressedKey] = reactExports.useState(null);
     const hideTimer = reactExports.useRef(null);
     const forwardedDownScanCodes = reactExports.useRef(/* @__PURE__ */ new Set());
+    function releaseAllForwardedKeys() {
+      var _a3;
+      if (forwardedDownScanCodes.current.size === 0) return;
+      for (const scanCode of forwardedDownScanCodes.current) {
+        (_a3 = window.forwardKey) == null ? void 0 : _a3.call(window, JSON.stringify({ scanCode, isDown: false }));
+      }
+      forwardedDownScanCodes.current.clear();
+    }
     reactExports.useEffect(() => {
       if (!visible) {
         notifyTextFocus(false);
+        releaseAllForwardedKeys();
       }
     }, [visible]);
     reactExports.useEffect(() => {
@@ -200814,14 +200823,6 @@ if this field is filled you can also add the "priority", "description", "icon", 
         notifyTextFocus(false);
         releaseAllForwardedKeys();
       }
-      function releaseAllForwardedKeys() {
-        var _a3;
-        if (forwardedDownScanCodes.current.size === 0) return;
-        for (const scanCode of forwardedDownScanCodes.current) {
-          (_a3 = window.forwardKey) == null ? void 0 : _a3.call(window, JSON.stringify({ scanCode, isDown: false }));
-        }
-        forwardedDownScanCodes.current.clear();
-      }
       function onKeyDown(e2) {
         var _a3, _b3;
         const isTextInput = getIsTextInput();
@@ -200830,13 +200831,27 @@ if this field is filled you can also add the "priority", "description", "icon", 
           const toggleKey = useNavigatorStore.getState().toggleNavigatorKey;
           if (!isTextInput && toggleKey > 0 && keyCode === toggleKey) {
             e2.preventDefault();
+            releaseAllForwardedKeys();
             (_a3 = window.toggleFocus) == null ? void 0 : _a3.call(window);
             return;
           }
-          if (!isTextInput) {
-            if (e2.key === "Escape" && document.querySelector(".preset-modal-backdrop")) {
+          if (e2.key === "Escape") {
+            if (document.querySelector(".preset-modal-backdrop, .gen-modal-backdrop")) {
               return;
             }
+            if (isTextInput) {
+              e2.preventDefault();
+              if (document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+              }
+              return;
+            }
+            e2.preventDefault();
+            releaseAllForwardedKeys();
+            closeNavigatorView();
+            return;
+          }
+          if (!isTextInput) {
             const scanCode = convertKeyboardEventToScanCode(e2, keyCode);
             if (scanCode > 0) {
               forwardedDownScanCodes.current.add(scanCode);
@@ -200998,7 +201013,7 @@ if this field is filled you can also add the "priority", "description", "icon", 
           createWorker: () => new Worker(new URL(
             /* @vite-ignore */
             "" + new URL("json.worker-BaVg4bKs.js", document.currentScript && document.currentScript.tagName.toUpperCase() === "SCRIPT" && document.currentScript.src || document.baseURI).href,
-            _documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === "SCRIPT" && _documentCurrentScript.src || new URL("assets/index-Qc9lyAks.js", document.baseURI).href
+            _documentCurrentScript && _documentCurrentScript.tagName.toUpperCase() === "SCRIPT" && _documentCurrentScript.src || new URL("assets/index-BqCfqDqc.js", document.baseURI).href
           ), { type: "module" }),
           label: this._defaults.languageId,
           // passed in to the create() method

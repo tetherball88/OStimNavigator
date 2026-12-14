@@ -4,12 +4,13 @@
 #include "SceneDatabase.h"
 #include "OStimIntegration.h"
 #include <atomic>
+#include <mutex>
+#include <unordered_set>
 
 namespace OStimNavigator {
 
     class PrismaUIManager :
-        public RE::BSTEventSink<RE::InputEvent*>,
-        public RE::BSTEventSink<RE::MenuOpenCloseEvent> {
+        public RE::BSTEventSink<RE::InputEvent*> {
     public:
         static PrismaUIManager& GetSingleton() {
             static PrismaUIManager singleton;
@@ -98,17 +99,18 @@ namespace OStimNavigator {
         RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event,
             RE::BSTEventSource<RE::InputEvent*>* a_source) override;
 
-        // RE::BSTEventSink<RE::MenuOpenCloseEvent>
-        RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event,
-            RE::BSTEventSource<RE::MenuOpenCloseEvent>* a_source) override;
-
     private:
         const MAGELIGHT_API::MagelightApi4* magelight = nullptr;
         MAGELIGHT_API::ModId modId = 0;
         MAGELIGHT_API::ViewId view = 0;
         std::atomic<bool> hasUIMode{false};
         std::atomic<bool> hasKeyFocus{false};
+        std::atomic<uint64_t> focusRequestSeq{0};
+        std::atomic<bool> exitOnNextUIModeEnter{false};
+        std::atomic<int64_t> lastFocusToggleMs{0};
         std::atomic<bool> desiredGamePause{false};
+        std::mutex forwardedKeysMutex;
+        std::unordered_set<uint32_t> activeForwardedScanCodes;
         bool appliedGamePause = false;
         bool isModalOpen = false;
         bool initialized = false;
@@ -120,8 +122,10 @@ namespace OStimNavigator {
         void StartListeningInput();
         void StopListeningInput();
         void SetGamePaused(bool pause);
-        void SyncConsoleLayering();
         void SyncViewBounds();
+        bool TryConsumeFocusDebounce(int64_t windowMs = 250);
+        void FlushForwardedKeys();
+        static void SendSyntheticKeyToOStimSinks(uint32_t scanCode, bool isDown);
 
         static void OnMagelightEvent(const MAGELIGHT_API::EventData* ev, void* user);
 

@@ -24,9 +24,18 @@ function App() {
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const forwardedDownScanCodes = useRef<Set<number>>(new Set())
 
+  function releaseAllForwardedKeys() {
+    if (forwardedDownScanCodes.current.size === 0) return
+    for (const scanCode of forwardedDownScanCodes.current) {
+      window.forwardKey?.(JSON.stringify({ scanCode, isDown: false }))
+    }
+    forwardedDownScanCodes.current.clear()
+  }
+
   useEffect(() => {
     if (!visible) {
       notifyTextFocus(false)
+      releaseAllForwardedKeys()
     }
   }, [visible])
 
@@ -79,14 +88,6 @@ function App() {
       releaseAllForwardedKeys()
     }
 
-    function releaseAllForwardedKeys() {
-      if (forwardedDownScanCodes.current.size === 0) return
-      for (const scanCode of forwardedDownScanCodes.current) {
-        window.forwardKey?.(JSON.stringify({ scanCode, isDown: false }))
-      }
-      forwardedDownScanCodes.current.clear()
-    }
-
     function onKeyDown(e: KeyboardEvent) {
       const isTextInput = getIsTextInput()
       const keyCode = getNormalizedKeyCode(e)
@@ -95,14 +96,29 @@ function App() {
         const toggleKey = useNavigatorStore.getState().toggleNavigatorKey
         if (!isTextInput && toggleKey > 0 && keyCode === toggleKey) {
           e.preventDefault()
+          releaseAllForwardedKeys()
           window.toggleFocus?.()
           return
         }
 
-        if (!isTextInput) {
-          if (e.key === 'Escape' && document.querySelector('.preset-modal-backdrop')) {
+        if (e.key === 'Escape') {
+          if (document.querySelector('.preset-modal-backdrop, .gen-modal-backdrop')) {
             return
           }
+          if (isTextInput) {
+            e.preventDefault()
+            if (document.activeElement instanceof HTMLElement) {
+              document.activeElement.blur()
+            }
+            return
+          }
+          e.preventDefault()
+          releaseAllForwardedKeys()
+          closeNavigatorView()
+          return
+        }
+
+        if (!isTextInput) {
           const scanCode = convertKeyboardEventToScanCode(e, keyCode)
           if (scanCode > 0) {
             forwardedDownScanCodes.current.add(scanCode)
