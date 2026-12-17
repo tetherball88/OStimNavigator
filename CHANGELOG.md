@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.6.0
+
+### Added
+
+- **Dance Scene RAG Search & Detection Exports** — Added a dedicated Dance search mode to semantic scene search along with Public API exports (`ONavIsDanceScene`, `ONavHasDanceScenes`, `ONavSceneMatchesDanceFilter`, `ONavHasMatchingDanceScenes`, and `ONavGetMatchingDanceTypes`) to power dance threads in **OStimNet v2.11.0+**.
+- **Dance Styles (`danceTypes`) Metadata, UI Editor & RAG Filtering** — Added `danceTypes` metadata support in `OStimNetMetaData.json`, an in-game editor section in the *OStimNet* tab for tagging animations with dance styles, Public API queries for available dance types, and RAG search filtering by dance style.
+
+### Fixed
+
+- **Magelight UI Focus, Escape Close & Menu Layering** — Fixed Magelight overlay focus handoff, Escape key closing behavior, key forwarding scope, and menu layering issues.
+
+---
+
 ## v2.5.1
 
 ### Changed
