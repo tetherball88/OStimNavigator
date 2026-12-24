@@ -2,6 +2,7 @@
 #include "SceneDatabase.h"
 #include "ActionDatabase.h"
 #include "ActorPropertiesDatabase.h"
+#include "FormUtils.h"
 #include "FurnitureDatabase.h"
 #include "SceneSimilarity.h"
 #include "SkyrimNetIntegration.h"
@@ -74,7 +75,7 @@ namespace OStimNavigator {
 
             bool hasSchlongFaction = propsDB.IsLoaded() && propsDB.HasSchlongifiedFaction(actor);
             if (fetchReqs && propsDB.IsLoaded()) {
-                info.reqs = propsDB.GetActorRequirements(actor);
+                info.reqs = propsDB.GetActorRequirements(actor, hasSchlongFaction);
                 if (hasSchlongFaction) {
                     info.reqs.insert("penis");
                 }
@@ -200,12 +201,9 @@ namespace OStimNavigator {
             }
 
             // When called pre-start (before OActorUtil.Sort has run), sort actors into OStim's slot order:
-            // schlonged actors (males & futas) first, then non-schlonged actors — matching OStim ActorUtil::sort.
+            // schlonged actors (males & futas) first, plus OStim's 2P PlayerAlwaysDom/Sub overrides.
             if (sortActorsForOStim && actorCount > 1) {
-                std::stable_sort(slots.begin(), slots.end(),
-                    [](const SlotInfo& a, const SlotInfo& b) {
-                        return a.hasPenis && !b.hasPenis;
-                    });
+                FormUtils::SortSlotsForOStim(slots);
             }
 
             // Build deterministic setup signature key for Level 2 cache

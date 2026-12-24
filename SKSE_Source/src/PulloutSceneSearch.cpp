@@ -198,7 +198,7 @@ namespace OStimNavigator {
                 if (a) {
                     bool hasSchlong = propsDB.IsLoaded() && propsDB.HasSchlongifiedFaction(a);
                     if (propsDB.IsLoaded()) {
-                        liveSlots[i].reqs = propsDB.GetActorRequirements(a);
+                        liveSlots[i].reqs = propsDB.GetActorRequirements(a, hasSchlong);
                         if (hasSchlong) {
                             liveSlots[i].reqs.insert("penis");
                         }

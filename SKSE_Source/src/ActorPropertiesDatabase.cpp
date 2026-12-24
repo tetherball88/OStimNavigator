@@ -108,7 +108,9 @@ namespace OStimNavigator {
             || !data.actorType.empty() || !data.sex.empty();
     }
 
-    std::unordered_set<std::string> ActorPropertiesDatabase::GetActorRequirements(RE::Actor* actor) const {
+    std::unordered_set<std::string> ActorPropertiesDatabase::GetActorRequirements(
+        RE::Actor* actor,
+        std::optional<bool> knownHasSchlong) const {
         std::unordered_set<std::string> requirements;
 
         if (!actor) {
@@ -134,8 +136,11 @@ namespace OStimNavigator {
 
         // Match OStim Condition.cpp: outside an active thread OSchlongifiedFaction (0xE9C) is only
         // applied transiently while evaluating OStimSchlongified.json ("testicles": true).
-        if (HasSchlongifiedFaction(actor) && decidedKeys.find("testicles") == decidedKeys.end()) {
-            requirements.insert("testicles");
+        if (decidedKeys.find("testicles") == decidedKeys.end()) {
+            const bool hasSchlong = knownHasSchlong.has_value() ? *knownHasSchlong : HasSchlongifiedFaction(actor);
+            if (hasSchlong) {
+                requirements.insert("testicles");
+            }
         }
 
         if (!requirements.empty()) {
@@ -181,12 +186,10 @@ namespace OStimNavigator {
 
         auto* base = actor->GetActorBase();
         const bool isMale = base && base->GetSex() == RE::SEX::kMale;
-        auto* dataHandler = RE::TESDataHandler::GetSingleton();
 
         // 3. Schlongs of Skyrim check when OStim useSoSSex (0xE04) is enabled
-        auto* useSoSSexGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xE04, "OStim.esp");
-        if (dataHandler && dataHandler->GetLoadedModIndex("Schlongs of Skyrim.esp") &&
-            useSoSSexGlobal && useSoSSexGlobal->value != 0.0f) {
+        if (FormUtils::IsPluginLoaded("Schlongs of Skyrim.esp") &&
+            FormUtils::IsGlobalEnabled(0xE04, "OStim.esp")) {
             auto* sosFaction = FormUtils::LookupForm<RE::TESFaction>(0x00AFF8, "Schlongs of Skyrim.esp");
             if (!sosFaction || !actor->IsInFaction(sosFaction)) {
                 return false;
@@ -197,7 +200,7 @@ namespace OStimNavigator {
             if (auto* noFutaEsl = FormUtils::LookupForm<RE::TESFaction>(0x000801, "SOS - No Futanari Schlong - Addon ESL.esp")) {
                 if (actor->IsInFaction(noFutaEsl)) return false;
             }
-            if (dataHandler->GetLoadedModIndex("SOS - Pubic Hair for Females Addon.esp")) {
+            if (FormUtils::IsPluginLoaded("SOS - Pubic Hair for Females Addon.esp")) {
                 static constexpr RE::FormID kPubicHairFactions[] = {
                     0x000836, 0x00087D, 0x0008C4, 0x000954, 0x000959, 0x0009A1,
                     0x0009EA, 0x000A1F, 0x000A20, 0x000A63, 0x000AA0, 0x000D63
@@ -208,7 +211,7 @@ namespace OStimNavigator {
                     }
                 }
             }
-            if (dataHandler->GetLoadedLightModIndex("SOS - Female Pubics.esp")) {
+            if (FormUtils::IsPluginLoaded("SOS - Female Pubics.esp")) {
                 static constexpr RE::FormID kFemalePubicsFactions[] = {
                     0x000802, 0x000849, 0x000890, 0x0008D7, 0x00091E, 0x000965,
                     0x0009AC, 0x0009F3, 0x000A3A, 0x000A83, 0x000B02, 0x000D63
@@ -225,11 +228,8 @@ namespace OStimNavigator {
         // 4. The New Gentleman check when OStim useTNGSex (0xECC) is enabled
         // Note: TNG_Gentified (0xE00) and TNG_Ungentified (0xE01) are RE::BGSListForm (formlists),
         // matching OStim's CompatibilityTable (GameList::contains checks actor, actorBase, and race).
-        auto* useTNGSexGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xECC, "OStim.esp");
-        const bool tngLoaded = dataHandler &&
-            (dataHandler->GetLoadedLightModIndex("TheNewGentleman.esp").has_value() ||
-             dataHandler->GetLoadedModIndex("TheNewGentleman.esp").has_value());
-        if (tngLoaded && useTNGSexGlobal && useTNGSexGlobal->value != 0.0f) {
+        if (FormUtils::IsPluginLoaded("TheNewGentleman.esp") &&
+            FormUtils::IsGlobalEnabled(0xECC, "OStim.esp")) {
             auto* race = actor->GetRace();
             auto listContainsActor = [actor, base, race](RE::BGSListForm* list) -> bool {
                 if (!list) return false;
@@ -249,7 +249,9 @@ namespace OStimNavigator {
         return isMale;
     }
 
-    std::string ActorPropertiesDatabase::GetEffectiveActorSex(RE::Actor* actor, bool hasSchlongOverride) const {
+    std::string ActorPropertiesDatabase::GetEffectiveActorSex(
+        RE::Actor* actor,
+        std::optional<bool> knownHasSchlong) const {
         if (!actor) {
             return "";
         }
@@ -268,23 +270,15 @@ namespace OStimNavigator {
         // Female actors with a real schlong become "agender" (matching both male & female slots)
         // when either SoS sex (0xE04) or TNG sex (0xECC) is active AND futaUseMaleRole (0xE48) is enabled.
         if (isFemale) {
-            bool hasSchlong = hasSchlongOverride || HasSchlongifiedFaction(actor);
+            const bool hasSchlong = knownHasSchlong.has_value() ? *knownHasSchlong : HasSchlongifiedFaction(actor);
             if (hasSchlong) {
-                auto* dataHandler       = RE::TESDataHandler::GetSingleton();
-                auto* useSoSSexGlobal   = FormUtils::LookupForm<RE::TESGlobal>(0xE04, "OStim.esp");
-                auto* useTNGSexGlobal   = FormUtils::LookupForm<RE::TESGlobal>(0xECC, "OStim.esp");
-                auto* futaUseMaleGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xE48, "OStim.esp");
-
-                const bool sosActive = dataHandler &&
-                    dataHandler->GetLoadedModIndex("Schlongs of Skyrim.esp").has_value() &&
-                    useSoSSexGlobal && useSoSSexGlobal->value != 0.0f;
-                const bool tngActive = dataHandler &&
-                    (dataHandler->GetLoadedLightModIndex("TheNewGentleman.esp").has_value() ||
-                     dataHandler->GetLoadedModIndex("TheNewGentleman.esp").has_value()) &&
-                    useTNGSexGlobal && useTNGSexGlobal->value != 0.0f;
+                const bool sosActive = FormUtils::IsPluginLoaded("Schlongs of Skyrim.esp") &&
+                                       FormUtils::IsGlobalEnabled(0xE04, "OStim.esp");
+                const bool tngActive = FormUtils::IsPluginLoaded("TheNewGentleman.esp") &&
+                                       FormUtils::IsGlobalEnabled(0xECC, "OStim.esp");
 
                 if ((sosActive || tngActive) &&
-                    futaUseMaleGlobal && futaUseMaleGlobal->value != 0.0f) {
+                    FormUtils::IsGlobalEnabled(0xE48, "OStim.esp")) {
                     return "agender";
                 }
             }

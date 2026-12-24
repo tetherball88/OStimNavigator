@@ -2,6 +2,7 @@
 
 #include "PCH.h"
 #include <nlohmann/json_fwd.hpp>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
@@ -31,15 +32,19 @@ namespace OStimNavigator {
         bool IsLoaded() const { return m_loaded; }
 
         // Get requirements for a specific actor based on perks/conditions
-        std::unordered_set<std::string> GetActorRequirements(RE::Actor* actor) const;
+        std::unordered_set<std::string> GetActorRequirements(
+            RE::Actor* actor,
+            std::optional<bool> knownHasSchlong = std::nullopt) const;
 
         // Get OStim actor type (first matching rule in priority order, defaults to "npc")
         std::string GetActorType(RE::Actor* actor) const;
 
         // Get effective OStim actor sex ("male", "female", "agender", or property override)
-        std::string GetEffectiveActorSex(RE::Actor* actor, bool hasSchlongOverride = false) const;
+        std::string GetEffectiveActorSex(
+            RE::Actor* actor,
+            std::optional<bool> knownHasSchlong = std::nullopt) const;
 
-        // Returns true if the actor is currently in OStim's temporary schlongified faction
+        // Returns true if the actor has a real penis (OStim schlongified faction, ActorProperty sex override, SoS, or TNG)
         bool HasSchlongifiedFaction(RE::Actor* actor) const;
         
         // Clear the evaluation cache (call when needed, e.g., when actors change)

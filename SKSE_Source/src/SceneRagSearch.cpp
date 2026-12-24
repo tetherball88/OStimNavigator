@@ -1,6 +1,7 @@
 #include "SceneRagDatabase.h"
 #include "ActionDatabase.h"
 #include "ActorPropertiesDatabase.h"
+#include "FormUtils.h"
 #include "FurnitureDatabase.h"
 #include "OStimIntegration.h"
 #include "OStimNetMetaData.h"
@@ -20,6 +21,7 @@ namespace OStimNavigator {
     namespace {
         struct SlotCompatInfo {
             RE::Actor* actor = nullptr;
+            int origIndex = -1;
             bool isMale = false;
             bool hasPenis = false;
             std::string effectiveSex;
@@ -37,7 +39,7 @@ namespace OStimNavigator {
             }
             bool hasSchlong = propsDB.IsLoaded() && propsDB.HasSchlongifiedFaction(actor);
             if (fetchReqs && propsDB.IsLoaded()) {
-                info.reqs = propsDB.GetActorRequirements(actor);
+                info.reqs = propsDB.GetActorRequirements(actor, hasSchlong);
                 if (hasSchlong) info.reqs.insert("penis");
             }
             info.hasPenis = propsDB.IsLoaded() ? hasSchlong : info.isMale;
@@ -785,7 +787,7 @@ namespace OStimNavigator {
         const bool allowSpawnedFurniture = j.contains("allowSpawnedFurniture")
             ? j.value("allowSpawnedFurniture", false)
             : SkyrimNetIntegration::GetSingleton().IsOStimNetSpawnedFurnitureAllowed();
-        const int initiatorSlot = j.value("initiatorSlot", -1);
+        int initiatorSlot = j.value("initiatorSlot", -1);
 
         std::string furnType = StringUtils::ToLowerCopy(j.value("furnitureType", ""));
         if (furnType == "none" || furnType == "floor") furnType.clear();
@@ -857,12 +859,30 @@ namespace OStimNavigator {
         std::vector<SlotCompatInfo> slots(actors.size());
         for (size_t i = 0; i < actors.size(); ++i) {
             slots[i] = BuildActorSlotInfo(actors[i], true, propsDB);
+            slots[i].origIndex = static_cast<int>(i);
         }
         if (sortActors && slots.size() > 1) {
-            std::stable_sort(slots.begin(), slots.end(),
-                [](const SlotCompatInfo& a, const SlotCompatInfo& b) {
-                    return a.hasPenis && !b.hasPenis;
-                });
+            FormUtils::SortSlotsForOStim(slots);
+
+            if (initiatorSlot >= 0) {
+                int remappedInitiator = -1;
+                for (size_t i = 0; i < slots.size(); ++i) {
+                    if (slots[i].origIndex == initiatorSlot) {
+                        remappedInitiator = static_cast<int>(i);
+                        break;
+                    }
+                }
+                initiatorSlot = remappedInitiator;
+            }
+            if (!dominantSlots.empty()) {
+                std::unordered_set<int> remappedDom;
+                for (size_t i = 0; i < slots.size(); ++i) {
+                    if (dominantSlots.count(slots[i].origIndex)) {
+                        remappedDom.insert(static_cast<int>(i));
+                    }
+                }
+                dominantSlots = std::move(remappedDom);
+            }
         }
 
         // Furniture sets: strict setup furniture vs floor fallback.
@@ -946,6 +966,7 @@ namespace OStimNavigator {
         // Build ordered relaxation ladder.
         std::vector<FilterTier> ladder;
         ladder.reserve(16);
+        std::unordered_set<int> domPerformerSlots = dominantSlots;
 
         if (mode == "afterglow") {
             const bool isBed = strictFurnTypes.count("bed") > 0 ||
@@ -1084,12 +1105,41 @@ namespace OStimNavigator {
             ladder.push_back({{}, blacklist, {}, "", "", StanceMode::None, {}, {}, false, "care:nonSexual"});
         } else {
             const bool isDomOrAgg = (intent == "dom" || intent == "aggressive");
-            std::unordered_set<int> domPerformerSlots = dominantSlots;
             if (isDomOrAgg && domPerformerSlots.empty()) {
-                for (size_t i = 0; i < slots.size(); ++i) {
-                    const bool actsAsMaleRole = slots[i].isMale || (slots[i].hasPenis && slots[i].effectiveSex == "agender");
-                    if (isFemDom ? !actsAsMaleRole : actsAsMaleRole) {
-                        domPerformerSlots.insert(static_cast<int>(i));
+                if (isFemDom) {
+                    const bool hasExplicitMale = std::any_of(slots.begin(), slots.end(),
+                        [](const SlotCompatInfo& s) { return s.effectiveSex == "male"; });
+                    for (size_t i = 0; i < slots.size(); ++i) {
+                        const bool qualifies = hasExplicitMale
+                            ? (slots[i].effectiveSex != "male")
+                            : !(slots[i].hasPenis && slots[i].effectiveSex == "agender");
+                        if (qualifies) {
+                            domPerformerSlots.insert(static_cast<int>(i));
+                        }
+                    }
+                    // Fallback when all actors have effectiveSex == "male" (e.g. schlonged male + ungentified male)
+                    if (domPerformerSlots.empty()) {
+                        for (size_t i = 0; i < slots.size(); ++i) {
+                            if (!slots[i].hasPenis) {
+                                domPerformerSlots.insert(static_cast<int>(i));
+                            }
+                        }
+                    }
+                } else {
+                    for (size_t i = 0; i < slots.size(); ++i) {
+                        const bool actsAsMaleRole = slots[i].hasPenis &&
+                            (slots[i].effectiveSex == "male" || slots[i].effectiveSex == "agender");
+                        if (actsAsMaleRole) {
+                            domPerformerSlots.insert(static_cast<int>(i));
+                        }
+                    }
+                    // Fallback when no actor has a male-role schlong (e.g. ungentified male or female-only futa)
+                    if (domPerformerSlots.empty()) {
+                        for (size_t i = 0; i < slots.size(); ++i) {
+                            if (slots[i].effectiveSex == "male" || slots[i].hasPenis) {
+                                domPerformerSlots.insert(static_cast<int>(i));
+                            }
+                        }
                     }
                 }
             }
@@ -1239,11 +1289,13 @@ namespace OStimNavigator {
         std::vector<RankedScene> ranked;
         ranked.reserve(tierMatches.size());
 
-        std::unordered_set<int> roleHintSlots = dominantSlots;
+        std::unordered_set<int> roleHintSlots = domPerformerSlots;
         if (initiatorSlot >= 0) roleHintSlots.insert(initiatorSlot);
 
         const bool applyPerformerBonus = (intent == "dom" || intent == "aggressive") ||
-                                         (slots.size() == 2 && slots[0].effectiveSex == slots[1].effectiveSex);
+                                         (slots.size() == 2 &&
+                                          (slots[0].effectiveSex == slots[1].effectiveSex ||
+                                           slots[0].hasPenis == slots[1].hasPenis));
 
         bool usedVectors = false;
         bool usedCentered = false;

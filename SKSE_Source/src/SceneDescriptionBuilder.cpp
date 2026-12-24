@@ -34,7 +34,7 @@ struct ActorProfile {
     int index = 0;
     std::string ref;
     ActorSex sex = ActorSex::Unknown;
-    bool hasStrapon = false;  // live non-schlongified female
+    bool hasStrapon = false;  // live non-schlongified actor
     bool isClimaxing = false;
 
     const char* poss() const {
@@ -90,6 +90,7 @@ std::vector<ActorProfile> BuildActorProfiles(const SceneData& scene, uint32_t th
             auto s = reActor->GetActorBase()->GetSex();
             if (s == RE::SEXES::kMale) {
                 p.sex = ActorSex::Male;
+                p.hasStrapon = !IsSchlongified(reActor);
             } else if (s == RE::SEXES::kFemale) {
                 p.sex = ActorSex::Female;
                 p.hasStrapon = !IsSchlongified(reActor);
