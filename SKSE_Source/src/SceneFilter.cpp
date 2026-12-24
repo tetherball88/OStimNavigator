@@ -8,6 +8,7 @@
 #include "SkyrimNetIntegration.h"
 #include "StringUtils.h"
 #include <algorithm>
+#include <mutex>
 
 namespace OStimNavigator {
 
@@ -28,6 +29,9 @@ namespace OStimNavigator {
             bool allowSpawnedFurniture = false;
             std::string setupKey;
         };
+
+        // Guarding s_threadCache and s_setupCache across game-thread UI and background decorator threads
+        static std::mutex s_cacheMutex;
 
         // Level 1: Per-thread state cache (threadID -> ThreadCacheState)
         static std::unordered_map<uint32_t, ThreadCacheState> s_threadCache;
@@ -392,6 +396,7 @@ namespace OStimNavigator {
     }
 
     void SceneFilter::InvalidateCache() {
+        std::lock_guard<std::mutex> lock(s_cacheMutex);
         s_threadCache.clear();
         s_setupCache.clear();
     }
@@ -417,23 +422,25 @@ namespace OStimNavigator {
         return settings;
     }
 
-    const std::string& SceneFilter::GetThreadPositionsJson(uint32_t threadID) {
+    std::string SceneFilter::GetThreadPositionsJson(uint32_t threadID) {
         auto settings = GetThreadDefaultSettings();
         const bool allowSF = SkyrimNetIntegration::GetSingleton().IsOStimNetSpawnedFurnitureAllowed();
+        std::lock_guard<std::mutex> lock(s_cacheMutex);
         if (auto* entry = GetOrBuildSetupCache(threadID, settings.useIntendedSex, settings.validateRequirements, allowSF)) {
             return entry->positionsJson;
         }
         return kEmptyJsonArray;
     }
 
-    const std::string& SceneFilter::GetThreadActionsJson(uint32_t threadID, const char* tag) {
+    std::string SceneFilter::GetThreadActionsJson(uint32_t threadID, const char* tag) {
         auto settings = GetThreadDefaultSettings();
         const bool allowSF = SkyrimNetIntegration::GetSingleton().IsOStimNetSpawnedFurnitureAllowed();
+        std::lock_guard<std::mutex> lock(s_cacheMutex);
         auto* entry = GetOrBuildSetupCache(threadID, settings.useIntendedSex, settings.validateRequirements, allowSF);
         return SelectActionsJsonFromEntry(entry, tag);
     }
 
-    const std::string& SceneFilter::GetSetupPositionsJson(
+    std::string SceneFilter::GetSetupPositionsJson(
         const uint32_t* actorFormIDs,
         uint32_t actorCount,
         const char* furnitureType
@@ -461,6 +468,7 @@ namespace OStimNavigator {
             ? furnitureDB.GetFurnitureTypesFromID(furnitureType ? furnitureType : "")
             : std::unordered_set<std::string>{};
 
+        std::lock_guard<std::mutex> lock(s_cacheMutex);
         if (auto* entry = GetOrBuildSetupCacheFromActors(
                 actors, furnitureTypes, settings.useIntendedSex, settings.validateRequirements,
                 /*sortActorsForOStim=*/true, allowSF)) {
@@ -469,7 +477,7 @@ namespace OStimNavigator {
         return kEmptyJsonArray;
     }
 
-    const std::string& SceneFilter::GetSetupActionsJson(
+    std::string SceneFilter::GetSetupActionsJson(
         const uint32_t* actorFormIDs,
         uint32_t actorCount,
         const char* furnitureType,
@@ -498,6 +506,7 @@ namespace OStimNavigator {
             ? furnitureDB.GetFurnitureTypesFromID(furnitureType ? furnitureType : "")
             : std::unordered_set<std::string>{};
 
+        std::lock_guard<std::mutex> lock(s_cacheMutex);
         auto* entry = GetOrBuildSetupCacheFromActors(
             actors, furnitureTypes, settings.useIntendedSex, settings.validateRequirements,
             /*sortActorsForOStim=*/true, allowSF);
@@ -528,14 +537,17 @@ namespace OStimNavigator {
             !settings.selectedActionTags.empty();
 
         // Fast path: when standard compatibility filters are active, reuse the cached compatibleScenes list!
+        std::vector<SceneData*> cachedCompatibleCopy;
         const std::vector<SceneData*>* baseCandidates = nullptr;
         const bool standardCompatFlags = settings.hideTransitions && settings.hideNonRandom && settings.hideIntroIdle;
         if (standardCompatFlags) {
+            std::lock_guard<std::mutex> lock(s_cacheMutex);
             if (auto* cachedSetup = GetOrBuildSetupCache(threadID, settings.useIntendedSex, settings.validateRequirements, /*allowSpawnedFurniture=*/false)) {
                 if (!hasUiFilters) {
                     result.filteredScenes = cachedSetup->compatibleScenes;
                 } else {
-                    baseCandidates = &cachedSetup->compatibleScenes;
+                    cachedCompatibleCopy = cachedSetup->compatibleScenes;
+                    baseCandidates = &cachedCompatibleCopy;
                 }
             }
         }

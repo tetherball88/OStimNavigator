@@ -196,7 +196,7 @@ const char* ONavBuildSceneDescription(const char* sceneId, uint32_t threadID) {
     if (!sceneId) return "";
     auto* scene = OStimNavigator::SceneDatabase::GetSingleton().GetSceneByID(sceneId);
     if (!scene) return "";
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = OStimNavigator::BuildSceneDescription(*scene, threadID);
     return s_result.c_str();
 }
@@ -208,7 +208,7 @@ const char* ONavGetAnimationDescription(const char* sceneId) {
     OStimNavigator::OStimNetIntegration::LoadAnimationDescriptions();
     const auto* descEntry = OStimNavigator::OStimNetMetaData::GetSingleton().GetEffectiveDescription(sceneId);
     if (!descEntry || descEntry->description.empty()) return "";
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = descEntry->description;
     return s_result.c_str();
 }
@@ -354,7 +354,7 @@ const char* ONavGetCumTargets(const char* sceneId, int actorPosition) {
     }
     json += "]";
 
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = std::move(json);
     return s_result.c_str();
 }
@@ -372,7 +372,7 @@ const char* ONavGetPositionDisplayNames() {
         json += "\"" + id + "\":\"" + escaped + "\"";
     }
     json += "}";
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = std::move(json);
     return s_result.c_str();
 }
@@ -387,7 +387,7 @@ const char* ONavGetPositionAliases() {
         json += "\"" + alias + "\":\"" + canonical + "\"";
     }
     json += "}";
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = std::move(json);
     return s_result.c_str();
 }
@@ -401,7 +401,7 @@ const char* ONavGetCanonicalPositions() {
         json += "\"" + positions[i] + "\"";
     }
     json += "]";
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = std::move(json);
     return s_result.c_str();
 }
@@ -415,19 +415,23 @@ const char* ONavGetAllPositions() {
         json += "\"" + positions[i] + "\"";
     }
     json += "]";
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = std::move(json);
     return s_result.c_str();
 }
 
 extern "C" __declspec(dllexport)
 const char* ONavGetThreadPositions(uint32_t threadID) {
-    return OStimNavigator::SceneFilter::GetThreadPositionsJson(threadID).c_str();
+    thread_local std::string s_result;
+    s_result = OStimNavigator::SceneFilter::GetThreadPositionsJson(threadID);
+    return s_result.c_str();
 }
 
 extern "C" __declspec(dllexport)
 const char* ONavGetSetupPositions(const uint32_t* actorFormIDs, uint32_t actorCount, const char* furnitureType) {
-    return OStimNavigator::SceneFilter::GetSetupPositionsJson(actorFormIDs, actorCount, furnitureType).c_str();
+    thread_local std::string s_result;
+    s_result = OStimNavigator::SceneFilter::GetSetupPositionsJson(actorFormIDs, actorCount, furnitureType);
+    return s_result.c_str();
 }
 
 extern "C" __declspec(dllexport)
@@ -447,19 +451,23 @@ const char* ONavGetAllActions(const char* tag) {
         json += "\"" + actions[i] + "\"";
     }
     json += "]";
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = std::move(json);
     return s_result.c_str();
 }
 
 extern "C" __declspec(dllexport)
 const char* ONavGetThreadActions(uint32_t threadID, const char* tag) {
-    return OStimNavigator::SceneFilter::GetThreadActionsJson(threadID, tag).c_str();
+    thread_local std::string s_result;
+    s_result = OStimNavigator::SceneFilter::GetThreadActionsJson(threadID, tag);
+    return s_result.c_str();
 }
 
 extern "C" __declspec(dllexport)
 const char* ONavGetSetupActions(const uint32_t* actorFormIDs, uint32_t actorCount, const char* furnitureType, const char* tag) {
-    return OStimNavigator::SceneFilter::GetSetupActionsJson(actorFormIDs, actorCount, furnitureType, tag).c_str();
+    thread_local std::string s_result;
+    s_result = OStimNavigator::SceneFilter::GetSetupActionsJson(actorFormIDs, actorCount, furnitureType, tag);
+    return s_result.c_str();
 }
 
 extern "C" __declspec(dllexport)
@@ -511,7 +519,7 @@ const char* ONavGetFurnitureTypesWithSexScenes(uint32_t minSceneCount, uint32_t 
         }
     }
     json += "]";
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = std::move(json);
     return s_result.c_str();
 }
@@ -530,7 +538,7 @@ const char* ONavGetSceneTags(const char* sceneId) {
         json += "\"" + scene->tags[i] + "\"";
     }
     json += "]";
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = std::move(json);
     return s_result.c_str();
 }
@@ -560,7 +568,7 @@ const char* ONavGetSceneActions(const char* sceneId) {
         json += "\"" + actions[i] + "\"";
     }
     json += "]";
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = std::move(json);
     return s_result.c_str();
 }
@@ -587,7 +595,7 @@ const char* ONavGetSceneActionsDetailed(const char* sceneId) {
             j.push_back(item);
         }
     }
-    static std::string s_result;
+    thread_local std::string s_result;
     s_result = j.dump();
     return s_result.c_str();
 }
@@ -792,7 +800,7 @@ const char* ONavGetMatchingDanceTypes(
     const char* excludedTagsCsv,
     uint32_t actorCount,
     const char* excludeSceneId) {
-    static std::string result;
+    thread_local std::string result;
     result = "[]";
     auto& sceneDB = OStimNavigator::SceneDatabase::GetSingleton();
     if (!sceneDB.IsLoaded()) return result.c_str();
@@ -838,7 +846,9 @@ bool ONavHasCompatibleVampireBiteScene(
     bool allowSexual,
     bool allowNonSexual,
     bool allowSpawnedFurniture,
-    const char* excludeSceneId) {
+    const char* excludeSceneId,
+    uint32_t requiredBiterFormID,
+    uint32_t requiredTargetFormID) {
     return OStimNavigator::SceneRagDatabase::GetSingleton().HasCompatibleVampireBiteScene(
         actorFormIDs,
         actorCount,
@@ -848,5 +858,7 @@ bool ONavHasCompatibleVampireBiteScene(
         allowSexual,
         allowNonSexual,
         allowSpawnedFurniture,
-        excludeSceneId);
+        excludeSceneId,
+        requiredBiterFormID,
+        requiredTargetFormID);
 }

@@ -121,7 +121,8 @@ namespace OStimNavigator {
 
         // True if at least one playable non-climax vampire bite scene is compatible with the given
         // actors (honoring OStim intendedSex, actor requirements including "vampire", furniture,
-        // spawned-furniture setting, sexual/non-sexual filter, and optional excluded current scene).
+        // spawned-furniture setting, sexual/non-sexual filter, optional excluded current scene,
+        // and optional directional requiredBiterFormID / requiredTargetFormID).
         bool HasCompatibleVampireBiteScene(
             const uint32_t* actorFormIDs,
             uint32_t actorCount,
@@ -131,7 +132,9 @@ namespace OStimNavigator {
             bool allowSexual,
             bool allowNonSexual,
             bool allowSpawnedFurniture,
-            const char* excludeSceneId) const;
+            const char* excludeSceneId,
+            uint32_t requiredBiterFormID = 0,
+            uint32_t requiredTargetFormID = 0) const;
 
     private:
         SceneRagDatabase() = default;

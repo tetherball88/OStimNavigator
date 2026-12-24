@@ -47,8 +47,8 @@ namespace OStimNavigator {
         // Returns true if the actor has a real penis (OStim schlongified faction, ActorProperty sex override, SoS, or TNG)
         bool HasSchlongifiedFaction(RE::Actor* actor) const;
         
-        // Clear the evaluation cache (call when needed, e.g., when actors change)
-        void ClearCache() const { m_cache.clear(); }
+        // No-op kept for caller source compatibility (GetActorRequirements is stateless and thread-safe)
+        void ClearCache() const {}
 
     private:
         ActorPropertiesDatabase() = default;
@@ -69,9 +69,6 @@ namespace OStimNavigator {
 
         std::vector<ActorPropertyData> m_properties;
         bool m_loaded = false;
-        
-        // Cache of evaluated requirements per actor (mutable so const methods can use it)
-        mutable std::unordered_map<RE::FormID, std::unordered_set<std::string>> m_cache;
     };
 
 }

@@ -55,13 +55,13 @@ namespace OStimNavigator {
         );
 
         // Cached O(1) lookup for available canonical positions for an active thread.
-        static const std::string& GetThreadPositionsJson(uint32_t threadID);
+        static std::string GetThreadPositionsJson(uint32_t threadID);
 
         // Cached O(1) lookup for available actions for an active thread (optionally filtered by action tag).
-        static const std::string& GetThreadActionsJson(uint32_t threadID, const char* tag);
+        static std::string GetThreadActionsJson(uint32_t threadID, const char* tag);
 
         // Cached O(1) lookup for available canonical positions for a pre-start actor + furniture setup.
-        static const std::string& GetSetupPositionsJson(
+        static std::string GetSetupPositionsJson(
             const uint32_t* actorFormIDs,
             uint32_t actorCount,
             const char* furnitureType
@@ -69,7 +69,7 @@ namespace OStimNavigator {
 
         // Cached O(1) lookup for available actions for a pre-start actor + furniture setup
         // (tag: action tag such as "sexual", or empty for all).
-        static const std::string& GetSetupActionsJson(
+        static std::string GetSetupActionsJson(
             const uint32_t* actorFormIDs,
             uint32_t actorCount,
             const char* furnitureType,

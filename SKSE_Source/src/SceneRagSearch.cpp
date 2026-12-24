@@ -1202,23 +1202,29 @@ namespace OStimNavigator {
                 pushNonSexVampTier(reqBiter, reqTarget, {}, "", false, prefix);
             };
 
-            if (biterSlot >= 0 && targetSlot >= 0) {
-                pushNonSexPair(biterSlot, targetSlot, "vbite:nonsex:biter+target");
-            }
             if (biterSlot >= 0) {
+                if (targetSlot >= 0) {
+                    pushNonSexPair(biterSlot, targetSlot, "vbite:nonsex:biter+target");
+                }
                 pushNonSexPair(biterSlot, -1, "vbite:nonsex:biter");
-            } else if (targetSlot >= 0) {
-                pushNonSexPair(-1, targetSlot, "vbite:nonsex:target");
+            } else {
+                if (targetSlot >= 0) {
+                    pushNonSexPair(-1, targetSlot, "vbite:nonsex:target");
+                }
+                pushNonSexPair(-1, -1, "vbite:nonsex:any");
             }
-            pushNonSexPair(-1, -1, "vbite:nonsex:any");
             if (!forceFurniture && !furnType.empty()) {
-                if (biterSlot >= 0 && targetSlot >= 0) {
-                    pushNonSexVampTier(biterSlot, targetSlot, {}, "", true, "vbite:nonsex:biter+target+relaxFurnitureToFloor");
-                }
                 if (biterSlot >= 0) {
+                    if (targetSlot >= 0) {
+                        pushNonSexVampTier(biterSlot, targetSlot, {}, "", true, "vbite:nonsex:biter+target+relaxFurnitureToFloor");
+                    }
                     pushNonSexVampTier(biterSlot, -1, {}, "", true, "vbite:nonsex:biter+relaxFurnitureToFloor");
+                } else {
+                    if (targetSlot >= 0) {
+                        pushNonSexVampTier(-1, targetSlot, {}, "", true, "vbite:nonsex:target+relaxFurnitureToFloor");
+                    }
+                    pushNonSexVampTier(-1, -1, {}, "", true, "vbite:nonsex:relaxFurnitureToFloor");
                 }
-                pushNonSexVampTier(-1, -1, {}, "", true, "vbite:nonsex:relaxFurnitureToFloor");
             }
         } else if (mode == "vampire_bite_sexual") {
             // ChangeToVampireBite during an active Sexual thread: prefer sexual vampire bite scenes
@@ -1277,28 +1283,36 @@ namespace OStimNavigator {
             };
 
             // Preserve exact (biterSlot, targetSlot) first across sexual + sensual vampire bites,
-            // then biterSlot with any target, before relaxing to anyBiter (-1).
-            if (biterSlot >= 0 && targetSlot >= 0) {
-                pushSexVampPass(biterSlot, targetSlot, "vbite:sex:sexual+biter+target", "vbite:sex:sensualFallback+biter+target");
-            }
+            // then biterSlot with any target. Never relax reqBiter to -1 when biterSlot >= 0 so
+            // who-bites-whom is never inverted into victim-bites-vampire.
             if (biterSlot >= 0) {
+                if (targetSlot >= 0) {
+                    pushSexVampPass(biterSlot, targetSlot, "vbite:sex:sexual+biter+target", "vbite:sex:sensualFallback+biter+target");
+                }
                 pushSexVampPass(biterSlot, -1, "vbite:sex:sexual+biter", "vbite:sex:sensualFallback+biter");
-            } else if (targetSlot >= 0) {
-                pushSexVampPass(-1, targetSlot, "vbite:sex:sexual+target", "vbite:sex:sensualFallback+target");
+            } else {
+                if (targetSlot >= 0) {
+                    pushSexVampPass(-1, targetSlot, "vbite:sex:sexual+target", "vbite:sex:sensualFallback+target");
+                }
+                pushSexVampPass(-1, -1, "vbite:sex:sexual+any", "vbite:sex:sensualFallback+any");
             }
-            pushSexVampPass(-1, -1, "vbite:sex:sexual+any", "vbite:sex:sensualFallback+any");
 
             if (!forceFurniture && !furnType.empty()) {
-                if (biterSlot >= 0 && targetSlot >= 0) {
-                    pushSexVampTier(true, false, biterSlot, targetSlot, {}, "", StanceMode::None, true, "vbite:sex:sexual+biter+target+relaxFurnitureToFloor");
-                    pushSexVampTier(false, false, biterSlot, targetSlot, {}, "", StanceMode::None, true, "vbite:sex:any+biter+target+relaxFurnitureToFloor");
-                }
                 if (biterSlot >= 0) {
+                    if (targetSlot >= 0) {
+                        pushSexVampTier(true, false, biterSlot, targetSlot, {}, "", StanceMode::None, true, "vbite:sex:sexual+biter+target+relaxFurnitureToFloor");
+                        pushSexVampTier(false, false, biterSlot, targetSlot, {}, "", StanceMode::None, true, "vbite:sex:any+biter+target+relaxFurnitureToFloor");
+                    }
                     pushSexVampTier(true, false, biterSlot, -1, {}, "", StanceMode::None, true, "vbite:sex:sexual+biter+relaxFurnitureToFloor");
                     pushSexVampTier(false, false, biterSlot, -1, {}, "", StanceMode::None, true, "vbite:sex:any+biter+relaxFurnitureToFloor");
+                } else {
+                    if (targetSlot >= 0) {
+                        pushSexVampTier(true, false, -1, targetSlot, {}, "", StanceMode::None, true, "vbite:sex:sexual+target+relaxFurnitureToFloor");
+                        pushSexVampTier(false, false, -1, targetSlot, {}, "", StanceMode::None, true, "vbite:sex:any+target+relaxFurnitureToFloor");
+                    }
+                    pushSexVampTier(true, false, -1, -1, {}, "", StanceMode::None, true, "vbite:sex:sexual+relaxFurnitureToFloor");
+                    pushSexVampTier(false, false, -1, -1, {}, "", StanceMode::None, true, "vbite:sex:any+relaxFurnitureToFloor");
                 }
-                pushSexVampTier(true, false, -1, -1, {}, "", StanceMode::None, true, "vbite:sex:sexual+relaxFurnitureToFloor");
-                pushSexVampTier(false, false, -1, -1, {}, "", StanceMode::None, true, "vbite:sex:any+relaxFurnitureToFloor");
             }
         } else if (mode == "care") {
             std::vector<std::string> blacklist = {"sexual", "dancing"};
@@ -1926,9 +1940,14 @@ namespace OStimNavigator {
         auto& actionDB = ActionDatabase::GetSingleton();
         if (!sceneDB.IsLoaded()) return false;
 
+        const bool allowSF = SkyrimNetIntegration::GetSingleton().IsOStimNetSpawnedFurnitureAllowed();
         std::shared_lock ragLock(m_mutex);
         for (const auto* scene : sceneDB.GetAllScenes()) {
-            if (!scene || scene->isTransition || scene->isIntroOrIdle) continue;
+            if (!scene) continue;
+            const bool blockedByNonRandom = scene->isSpawnedFurniture
+                ? !allowSF
+                : scene->noRandomSelection;
+            if (scene->isTransition || blockedByNonRandom || scene->isIntroOrIdle) continue;
             if (!SceneIsVampireBiteScene(scene, actionDB)) continue;
             if (!SceneHasPlayableOpenPoolAction(scene, actionDB)) continue;
             auto recIt = m_records.find(scene->id);
@@ -1952,8 +1971,13 @@ namespace OStimNavigator {
         bool allowSexual,
         bool allowNonSexual,
         bool allowSpawnedFurniture,
-        const char* excludeSceneId) const {
+        const char* excludeSceneId,
+        uint32_t requiredBiterFormID,
+        uint32_t requiredTargetFormID) const {
         if (!actorFormIDs || actorCount == 0 || (!allowSexual && !allowNonSexual)) {
+            return false;
+        }
+        if (requiredBiterFormID != 0 && requiredBiterFormID == requiredTargetFormID) {
             return false;
         }
 
@@ -2024,6 +2048,25 @@ namespace OStimNavigator {
             swappedSlots = {slots[1], slots[0]};
         }
 
+        auto resolveSlotIndex = [](const std::vector<SlotCompatInfo>& vec, uint32_t fid) -> int {
+            if (fid == 0) return -1;
+            for (size_t i = 0; i < vec.size(); ++i) {
+                if (vec[i].actor && vec[i].actor->GetFormID() == fid) {
+                    return static_cast<int>(i);
+                }
+            }
+            return -1;
+        };
+
+        const int biterIdx = resolveSlotIndex(slots, requiredBiterFormID);
+        if (requiredBiterFormID != 0 && biterIdx < 0) return false;
+        const int targetIdx = resolveSlotIndex(slots, requiredTargetFormID);
+        if (requiredTargetFormID != 0 && targetIdx < 0) return false;
+
+        const int swappedBiterIdx = allowSamePenisSwap ? resolveSlotIndex(swappedSlots, requiredBiterFormID) : -1;
+        const int swappedTargetIdx = allowSamePenisSwap ? resolveSlotIndex(swappedSlots, requiredTargetFormID) : -1;
+        const bool checkRoleSlots = (biterIdx >= 0 || targetIdx >= 0);
+
         std::shared_lock ragLock(m_mutex);
         for (const auto* scene : countBucket) {
             if (!scene) continue;
@@ -2049,9 +2092,18 @@ namespace OStimNavigator {
                 : (scene->furnitureType == furnType);
             if (!furnOk) continue;
 
-            if (CheckSceneActorCompat(scene, slots, useIntendedSex, checkReqs) ||
-                (allowSamePenisSwap && CheckSceneActorCompat(scene, swappedSlots, useIntendedSex, checkReqs))) {
+            const bool primaryOk = CheckSceneActorCompat(scene, slots, useIntendedSex, checkReqs) &&
+                (!checkRoleSlots || SceneHasVampireBiteBySlot(scene, biterIdx, targetIdx, actionDB));
+            if (primaryOk) {
                 return true;
+            }
+
+            if (allowSamePenisSwap) {
+                const bool swappedOk = CheckSceneActorCompat(scene, swappedSlots, useIntendedSex, checkReqs) &&
+                    (!checkRoleSlots || SceneHasVampireBiteBySlot(scene, swappedBiterIdx, swappedTargetIdx, actionDB));
+                if (swappedOk) {
+                    return true;
+                }
             }
         }
         return false;

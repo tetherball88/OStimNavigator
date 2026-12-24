@@ -11,7 +11,6 @@ namespace OStimNavigator {
 
     void ActorPropertiesDatabase::LoadActorProperties() {
         m_properties.clear();
-        m_cache.clear();
         m_loaded = false;
 
         std::filesystem::path basePath = "Data/SKSE/Plugins/OStim/actor properties";
@@ -117,13 +116,6 @@ namespace OStimNavigator {
             // nullptr actors meet all requirements (for validation purposes)
             return requirements;
         }
-        
-        // Check cache first
-        RE::FormID actorFormID = actor->GetFormID();
-        auto cacheIt = m_cache.find(actorFormID);
-        if (cacheIt != m_cache.end()) {
-            return cacheIt->second;
-        }
 
         SKSE::log::trace("Evaluating actor properties for: {}", actor->GetName() ? actor->GetName() : "Unknown");
 
@@ -146,8 +138,7 @@ namespace OStimNavigator {
         if (!requirements.empty()) {
             SKSE::log::trace("Final requirements for {}: {}", actor->GetName() ? actor->GetName() : "Unknown", requirements.size());
         }
-        
-        m_cache[actorFormID] = requirements;
+
         return requirements;
     }
 
