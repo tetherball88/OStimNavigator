@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.7.0
+
+### Added
+
+- **Vampire Bite RAG Search Modes & Directional Compatibility Exports** — Added dedicated non-sexual (`vampire_bite_nonsexual`) and sexual (`vampire_bite_sexual`) vampire bite RAG search modes and Public API exports (`ONavHasVampireBiteScenes` and `ONavHasCompatibleVampireBiteScene` with directional `biter -> target` slot validation) for **OStimNet**, while excluding vampire bite animations from general scene and pullout searches so bites only occur when deliberately triggered.
+
+### Fixed
+
+- **Futanari (`TNG` / `SoS`), Pre-Start Slot Sorting & Dominance Role Accuracy** — Fixed `TheNewGentleman.esp` gentified/ungentified `FormList` lookups and `SoS` female pubic-hair addon exclusions, aligned pre-start slot sorting with OStim's `ActorUtil::sort` (including 2P `PlayerAlwaysDom` / `Sub` overrides and slot remapping), and improved dominance performer inference across futanari and ungentified setups.
+- **Thread-Safe Public C API & Lock-Free Actor Property Checks** — Converted exported C API return buffers to `thread_local`, synchronized `SceneFilter` caches across UI and background threads, and made `ActorPropertiesDatabase` requirement checks stateless to prevent cross-thread races during concurrent SkyrimNet decorator calls.
+
+---
+
 ## v2.6.0
 
 ### Added
