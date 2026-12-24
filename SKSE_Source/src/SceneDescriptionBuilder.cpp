@@ -1,6 +1,7 @@
 #include "SceneDescriptionBuilder.h"
 #include "SceneDescriptionData.h"
 #include "ActionDatabase.h"
+#include "ActorPropertiesDatabase.h"
 #include "FurnitureDatabase.h"
 #include "FormUtils.h"
 #include "OStimIntegration.h"
@@ -53,10 +54,13 @@ struct ActorProfile {
     }
 };
 
-// Returns true if the actor is in OStim's schlongified faction (has a real penis).
-// Faction: OStim.esp 0xE9C
+// Returns true if the actor has a real penis (OStim schlongified faction, SoS, or TNG).
 bool IsSchlongified(RE::Actor* actor) {
     if (!actor) return false;
+    auto& propsDB = ActorPropertiesDatabase::GetSingleton();
+    if (propsDB.IsLoaded()) {
+        return propsDB.HasSchlongifiedFaction(actor);
+    }
     static RE::TESFaction* s_faction = FormUtils::LookupForm<RE::TESFaction>(0xE9C, "OStim.esp");
     if (!s_faction) return false;
     return actor->IsInFaction(s_faction);

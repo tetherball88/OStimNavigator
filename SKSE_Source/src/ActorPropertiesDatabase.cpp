@@ -197,19 +197,52 @@ namespace OStimNavigator {
             if (auto* noFutaEsl = FormUtils::LookupForm<RE::TESFaction>(0x000801, "SOS - No Futanari Schlong - Addon ESL.esp")) {
                 if (actor->IsInFaction(noFutaEsl)) return false;
             }
+            if (dataHandler->GetLoadedModIndex("SOS - Pubic Hair for Females Addon.esp")) {
+                static constexpr RE::FormID kPubicHairFactions[] = {
+                    0x000836, 0x00087D, 0x0008C4, 0x000954, 0x000959, 0x0009A1,
+                    0x0009EA, 0x000A1F, 0x000A20, 0x000A63, 0x000AA0, 0x000D63
+                };
+                for (RE::FormID fid : kPubicHairFactions) {
+                    if (auto* f = FormUtils::LookupForm<RE::TESFaction>(fid, "SOS - Pubic Hair for Females Addon.esp")) {
+                        if (actor->IsInFaction(f)) return false;
+                    }
+                }
+            }
+            if (dataHandler->GetLoadedLightModIndex("SOS - Female Pubics.esp")) {
+                static constexpr RE::FormID kFemalePubicsFactions[] = {
+                    0x000802, 0x000849, 0x000890, 0x0008D7, 0x00091E, 0x000965,
+                    0x0009AC, 0x0009F3, 0x000A3A, 0x000A83, 0x000B02, 0x000D63
+                };
+                for (RE::FormID fid : kFemalePubicsFactions) {
+                    if (auto* f = FormUtils::LookupForm<RE::TESFaction>(fid, "SOS - Female Pubics.esp")) {
+                        if (actor->IsInFaction(f)) return false;
+                    }
+                }
+            }
             return true;
         }
 
         // 4. The New Gentleman check when OStim useTNGSex (0xECC) is enabled
+        // Note: TNG_Gentified (0xE00) and TNG_Ungentified (0xE01) are RE::BGSListForm (formlists),
+        // matching OStim's CompatibilityTable (GameList::contains checks actor, actorBase, and race).
         auto* useTNGSexGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xECC, "OStim.esp");
-        if (dataHandler && dataHandler->GetLoadedLightModIndex("TheNewGentleman.esp") &&
-            useTNGSexGlobal && useTNGSexGlobal->value != 0.0f) {
+        const bool tngLoaded = dataHandler &&
+            (dataHandler->GetLoadedLightModIndex("TheNewGentleman.esp").has_value() ||
+             dataHandler->GetLoadedModIndex("TheNewGentleman.esp").has_value());
+        if (tngLoaded && useTNGSexGlobal && useTNGSexGlobal->value != 0.0f) {
+            auto* race = actor->GetRace();
+            auto listContainsActor = [actor, base, race](RE::BGSListForm* list) -> bool {
+                if (!list) return false;
+                return list->HasForm(actor) ||
+                       (base && list->HasForm(base)) ||
+                       (race && list->HasForm(race));
+            };
             if (isMale) {
-                auto* ungentified = FormUtils::LookupForm<RE::TESFaction>(0xE01, "TheNewGentleman.esp");
-                return !ungentified || !actor->IsInFaction(ungentified);
+                auto* ungentified = FormUtils::LookupForm<RE::BGSListForm>(0xE01, "TheNewGentleman.esp");
+                return !listContainsActor(ungentified);
             } else {
-                auto* gentified = FormUtils::LookupForm<RE::TESFaction>(0xE00, "TheNewGentleman.esp");
-                return gentified && actor->IsInFaction(gentified);
+                auto* gentified = FormUtils::LookupForm<RE::BGSListForm>(0xE00, "TheNewGentleman.esp");
+                return listContainsActor(gentified);
             }
         }
 
@@ -231,15 +264,26 @@ namespace OStimNavigator {
         auto* base = actor->GetActorBase();
         bool isFemale = base && base->GetSex() == RE::SEX::kFemale;
 
-        // Mirrors OStim Trait::ActorCondition::create (Condition.cpp):
+        // Mirrors OStim's intended futa male role rule (OSexIntegrationMCM.psc + Condition.cpp):
         // Female actors with a real schlong become "agender" (matching both male & female slots)
-        // ONLY when futaUseMaleRole (0xE04 && 0xE48) is enabled; otherwise they stay "female".
+        // when either SoS sex (0xE04) or TNG sex (0xECC) is active AND futaUseMaleRole (0xE48) is enabled.
         if (isFemale) {
             bool hasSchlong = hasSchlongOverride || HasSchlongifiedFaction(actor);
             if (hasSchlong) {
+                auto* dataHandler       = RE::TESDataHandler::GetSingleton();
                 auto* useSoSSexGlobal   = FormUtils::LookupForm<RE::TESGlobal>(0xE04, "OStim.esp");
+                auto* useTNGSexGlobal   = FormUtils::LookupForm<RE::TESGlobal>(0xECC, "OStim.esp");
                 auto* futaUseMaleGlobal = FormUtils::LookupForm<RE::TESGlobal>(0xE48, "OStim.esp");
-                if (useSoSSexGlobal && useSoSSexGlobal->value != 0.0f &&
+
+                const bool sosActive = dataHandler &&
+                    dataHandler->GetLoadedModIndex("Schlongs of Skyrim.esp").has_value() &&
+                    useSoSSexGlobal && useSoSSexGlobal->value != 0.0f;
+                const bool tngActive = dataHandler &&
+                    (dataHandler->GetLoadedLightModIndex("TheNewGentleman.esp").has_value() ||
+                     dataHandler->GetLoadedModIndex("TheNewGentleman.esp").has_value()) &&
+                    useTNGSexGlobal && useTNGSexGlobal->value != 0.0f;
+
+                if ((sosActive || tngActive) &&
                     futaUseMaleGlobal && futaUseMaleGlobal->value != 0.0f) {
                     return "agender";
                 }

@@ -860,10 +860,8 @@ namespace OStimNavigator {
         }
         if (sortActors && slots.size() > 1) {
             std::stable_sort(slots.begin(), slots.end(),
-                [useIntendedSex](const SlotCompatInfo& a, const SlotCompatInfo& b) {
-                    int rankA = a.isMale ? 0 : ((!useIntendedSex && a.hasPenis) ? 1 : 2);
-                    int rankB = b.isMale ? 0 : ((!useIntendedSex && b.hasPenis) ? 1 : 2);
-                    return rankA < rankB;
+                [](const SlotCompatInfo& a, const SlotCompatInfo& b) {
+                    return a.hasPenis && !b.hasPenis;
                 });
         }
 
@@ -1089,7 +1087,8 @@ namespace OStimNavigator {
             std::unordered_set<int> domPerformerSlots = dominantSlots;
             if (isDomOrAgg && domPerformerSlots.empty()) {
                 for (size_t i = 0; i < slots.size(); ++i) {
-                    if (isFemDom ? !slots[i].isMale : slots[i].isMale) {
+                    const bool actsAsMaleRole = slots[i].isMale || (slots[i].hasPenis && slots[i].effectiveSex == "agender");
+                    if (isFemDom ? !actsAsMaleRole : actsAsMaleRole) {
                         domPerformerSlots.insert(static_cast<int>(i));
                     }
                 }

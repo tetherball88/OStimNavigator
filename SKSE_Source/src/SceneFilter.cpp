@@ -200,13 +200,11 @@ namespace OStimNavigator {
             }
 
             // When called pre-start (before OActorUtil.Sort has run), sort actors into OStim's slot order:
-            // males first, then non-male schlongified/strap-on actors (when !useIntendedSex), then females.
+            // schlonged actors (males & futas) first, then non-schlonged actors — matching OStim ActorUtil::sort.
             if (sortActorsForOStim && actorCount > 1) {
                 std::stable_sort(slots.begin(), slots.end(),
-                    [useIntendedSex](const SlotInfo& a, const SlotInfo& b) {
-                        int rankA = a.isMale ? 0 : ((!useIntendedSex && a.hasPenis) ? 1 : 2);
-                        int rankB = b.isMale ? 0 : ((!useIntendedSex && b.hasPenis) ? 1 : 2);
-                        return rankA < rankB;
+                    [](const SlotInfo& a, const SlotInfo& b) {
+                        return a.hasPenis && !b.hasPenis;
                     });
             }
 
