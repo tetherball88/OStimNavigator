@@ -822,3 +822,31 @@ const char* ONavGetMatchingDanceTypes(
     result = arr.dump();
     return result.c_str();
 }
+
+extern "C" __declspec(dllexport)
+bool ONavHasVampireBiteScenes(bool allowSexual, bool allowNonSexual) {
+    return OStimNavigator::SceneRagDatabase::GetSingleton().HasVampireBiteScenes(allowSexual, allowNonSexual);
+}
+
+extern "C" __declspec(dllexport)
+bool ONavHasCompatibleVampireBiteScene(
+    const uint32_t* actorFormIDs,
+    uint32_t actorCount,
+    bool sortActorsForOStim,
+    const char* furnitureType,
+    bool inferThreadFurniture,
+    bool allowSexual,
+    bool allowNonSexual,
+    bool allowSpawnedFurniture,
+    const char* excludeSceneId) {
+    return OStimNavigator::SceneRagDatabase::GetSingleton().HasCompatibleVampireBiteScene(
+        actorFormIDs,
+        actorCount,
+        sortActorsForOStim,
+        furnitureType,
+        inferThreadFurniture,
+        allowSexual,
+        allowNonSexual,
+        allowSpawnedFurniture,
+        excludeSceneId);
+}

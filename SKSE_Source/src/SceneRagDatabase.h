@@ -109,6 +109,30 @@ namespace OStimNavigator {
             const std::string& danceTypeLower,
             const std::string& requiredTagsCsv = "");
 
+        // Non-linguistic OStim action-metadata check for vampire bite scenes ("vampirebiting").
+        // Sets *outIsSexual = true when the scene also contains explicit sexual actions.
+        static bool SceneIsVampireBite(
+            const SceneData* scene,
+            bool* outIsSexual = nullptr);
+
+        // True if at least one playable non-transition, non-climax vampire bite scene is loaded
+        // matching the requested sexual/non-sexual filter.
+        bool HasVampireBiteScenes(bool allowSexual, bool allowNonSexual) const;
+
+        // True if at least one playable non-climax vampire bite scene is compatible with the given
+        // actors (honoring OStim intendedSex, actor requirements including "vampire", furniture,
+        // spawned-furniture setting, sexual/non-sexual filter, and optional excluded current scene).
+        bool HasCompatibleVampireBiteScene(
+            const uint32_t* actorFormIDs,
+            uint32_t actorCount,
+            bool sortActorsForOStim,
+            const char* furnitureType,
+            bool inferThreadFurniture,
+            bool allowSexual,
+            bool allowNonSexual,
+            bool allowSpawnedFurniture,
+            const char* excludeSceneId) const;
+
     private:
         SceneRagDatabase() = default;
         ~SceneRagDatabase() = default;

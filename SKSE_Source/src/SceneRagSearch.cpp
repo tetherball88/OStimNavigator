@@ -111,12 +111,40 @@ namespace OStimNavigator {
             return {};
         }
 
-        bool SceneMatchesActionOrTag(const SceneData* scene, const std::string& typeOrTag, const ActionDatabase& actionDB) {
-            std::string canonical = actionDB.ResolveActionType(typeOrTag);
+        std::string ResolveActionKey(const std::string& typeOrAlias, const ActionDatabase& actionDB) {
+            return actionDB.IsLoaded()
+                ? actionDB.ResolveActionType(typeOrAlias)
+                : StringUtils::ToLowerCopy(typeOrAlias);
+        }
+
+        bool SceneMatchesActionBySlot(
+            const SceneData* scene,
+            const std::string& typeOrAlias,
+            int actorSlot,
+            const ActionDatabase& actionDB,
+            int targetSlot = -1) {
+            if (!scene) return false;
+            const std::string canonical = ResolveActionKey(typeOrAlias, actionDB);
             for (const auto& act : scene->actions) {
                 if (act.type.empty()) continue;
-                if (act.type == canonical || act.type == typeOrTag) return true;
-                if (actionDB.IsLoaded() && actionDB.ActionHasTag(act.type, typeOrTag)) return true;
+                if (actorSlot >= 0 && act.actor != actorSlot) continue;
+                if (targetSlot >= 0 && act.target != targetSlot) continue;
+                if (ResolveActionKey(act.type, actionDB) == canonical) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool SceneMatchesActionOrTag(const SceneData* scene, const std::string& typeOrTag, const ActionDatabase& actionDB) {
+            if (!scene) return false;
+            if (SceneMatchesActionBySlot(scene, typeOrTag, -1, actionDB)) return true;
+            if (actionDB.IsLoaded()) {
+                for (const auto& act : scene->actions) {
+                    if (!act.type.empty() && actionDB.ActionHasTag(act.type, typeOrTag)) {
+                        return true;
+                    }
+                }
             }
             return false;
         }
@@ -213,7 +241,7 @@ namespace OStimNavigator {
                 "kissing", "frenchkissing", "kissingneck",
                 "gropingbreast", "gropingbutt", "gropingchest",
                 "breastsliding", "breastsmothering", "buttsmothering",
-                "oralfingering", "spanking", "vampirebiting", "massaging"
+                "oralfingering", "spanking", "massaging"
             };
             for (const auto& act : scene->actions) {
                 if (act.type.empty()) continue;
@@ -320,30 +348,46 @@ namespace OStimNavigator {
                 "masturbation", "vaginalpenetration", "analpenetration",
                 "fellatio", "cunnilingus", "anilingus"
             };
-            static const std::unordered_set<std::string> kForbiddenActions = {
+            static constexpr const char* kRawForbiddenActions[] = {
                 "internalclimax", "facial", "spanking", "choking", "slapping", "breastslapping",
                 "gropingbreast", "gropingbutt", "gropingpenis", "gropingtesticles", "gropingvagina",
                 "3pp_gropingbreast", "3pp_gropingbutt", "3pp_gropingtesticles",
                 "footjob", "handjob", "boobjob", "3pp_boobjob", "buttjob", "3pp_buttjob", "thighjob",
                 "blowjob", "deepthroating", "3pp_kissfellatio1", "3pp_kissfellatio2",
-                "cunnilingus", "3pp_cunnilingus", "rimjob", "anallicking",
-                "vaginalsex", "sex", "analsex", "tribbing", "vaginaltailsex", "analtailsex", "fisting",
+                "vulvaleating", "3pp_cunnilingus", "rimjob", "anallicking",
+                "vaginalsex", "analsex", "tribbing", "vaginaltailsex", "analtailsex", "vaginalfisting", "analfisting",
                 "malemasturbation", "femalemasturbation",
-                "suckingnipple", "lickingnipple", "rubbingclitoris", "vaginalfingering", "analfingering",
+                "suckingnipple", "lickingnipple", "vulvalrubbing", "vaginalfingering", "analfingering",
                 "grindingpenis", "grindingthigh", "breastsmothering", "buttsmothering",
-                "penilelicking", "3pp_lickingpenis", "lickingpenis", "testicularlicking",
-                "lickingtesticles", "suckingtesticles", "lickingvagina",
-                "rubbingpenisagainstface", "tailjob",
+                "penilelicking", "3pp_lickingpenis", "testicularlicking",
+                "suckingtesticles", "vulvallicking",
+                "rubbingpenisagainstface", "tailjob", "vampirebiting",
                 "reading", "bathing", "washing", "dancing", "spectating"
+            };
+            auto isForbiddenAction = [&](const std::string& resolvedAct) -> bool {
+                if (actionDB.IsLoaded()) {
+                    static const std::unordered_set<std::string> kCanonicalForbidden = [&]() {
+                        std::unordered_set<std::string> s;
+                        for (const char* name : kRawForbiddenActions) {
+                            s.insert(actionDB.ResolveActionType(name));
+                        }
+                        return s;
+                    }();
+                    return kCanonicalForbidden.count(resolvedAct) > 0;
+                }
+                for (const char* name : kRawForbiddenActions) {
+                    if (resolvedAct == name) return true;
+                }
+                return false;
             };
 
             for (const auto& act : scene->actions) {
                 if (act.type.empty()) continue;
-                const std::string t = actionDB.IsLoaded() ? actionDB.ResolveActionType(act.type) : act.type;
+                const std::string t = ResolveActionKey(act.type, actionDB);
                 if (t.rfind("undress_", 0) == 0 || t.rfind("cumon", 0) == 0 || t.rfind("ejaculation_on", 0) == 0) {
                     return false;
                 }
-                if (kForbiddenActions.count(t) > 0 || kForbiddenActions.count(act.type) > 0) {
+                if (isForbiddenAction(t)) {
                     return false;
                 }
                 if (actionDB.IsLoaded()) {
@@ -377,11 +421,7 @@ namespace OStimNavigator {
         // (strictly non-linguistic OStim metadata).
         bool SceneIsDanceScene(const SceneData* scene, const ActionDatabase& actionDB) {
             if (!scene) return false;
-            for (const auto& act : scene->actions) {
-                if (act.type.empty()) continue;
-                const std::string t = actionDB.IsLoaded() ? actionDB.ResolveActionType(act.type) : act.type;
-                if (t == "dancing") return true;
-            }
+            if (SceneMatchesActionBySlot(scene, "dancing", -1, actionDB)) return true;
             for (const auto& tag : scene->tags) {
                 if (tag == "dance" || tag == "dancing") return true;
             }
@@ -425,6 +465,18 @@ namespace OStimNavigator {
             return SceneIsDanceScene(scene, actionDB) && SceneIsNonSexualForDance(scene, actionDB);
         }
 
+        // True for OStim scenes carrying canonical "vampirebiting" action metadata (resolved via ActionDatabase, not dancing).
+        bool SceneIsVampireBiteScene(const SceneData* scene, const ActionDatabase& actionDB) {
+            return scene && !SceneIsDanceScene(scene, actionDB) &&
+                   SceneMatchesActionBySlot(scene, "vampirebiting", -1, actionDB);
+        }
+
+        // True when `biterSlot` / `targetSlot` match the "vampirebiting" action (resolved via ActionDatabase) in `scene`.
+        bool SceneHasVampireBiteBySlot(const SceneData* scene, int biterSlot, int targetSlot, const ActionDatabase& actionDB) {
+            if (!scene || SceneIsDanceScene(scene, actionDB)) return false;
+            return SceneMatchesActionBySlot(scene, "vampirebiting", biterSlot, actionDB, targetSlot);
+        }
+
         enum class SlowStartFilter { None, ForeplayOnly, OralFallback };
 
         struct FilterTier {
@@ -448,6 +500,11 @@ namespace OStimNavigator {
             std::string danceRequiredTagsCsv;
             std::string danceExcludedTagsCsv;
             std::string requiredDanceType;
+            bool vampireBiteOnly = false;
+            bool vampireBiteSexualOnly = false;
+            bool vampireBiteNonSexualOnly = false;
+            int requiredBiterSlot = -1;
+            int requiredTargetSlot = -1;
         };
 
         bool ScenePassesTier(
@@ -455,6 +512,16 @@ namespace OStimNavigator {
             const FilterTier& tier,
             const ActionDatabase& actionDB,
             float currentAvgPostureTier = -1.0f) {
+            if (tier.vampireBiteOnly) {
+                if (!SceneIsVampireBiteScene(scene, actionDB)) return false;
+                if ((tier.requiredBiterSlot >= 0 || tier.requiredTargetSlot >= 0) &&
+                    !SceneHasVampireBiteBySlot(scene, tier.requiredBiterSlot, tier.requiredTargetSlot, actionDB)) {
+                    return false;
+                }
+                const bool isNonSex = SceneIsNonSexualForDance(scene, actionDB);
+                if (tier.vampireBiteNonSexualOnly && !isNonSex) return false;
+                if (tier.vampireBiteSexualOnly && isNonSex) return false;
+            }
             if (tier.danceNonSexualOnly &&
                 !SceneRagDatabase::SceneMatchesDanceFilter(scene, tier.danceRequiredTagsCsv, tier.danceExcludedTagsCsv)) {
                 return false;
@@ -788,12 +855,15 @@ namespace OStimNavigator {
             ? j.value("allowSpawnedFurniture", false)
             : SkyrimNetIntegration::GetSingleton().IsOStimNetSpawnedFurnitureAllowed();
         int initiatorSlot = j.value("initiatorSlot", -1);
+        int biterSlot = j.value("biterSlot", -1);
+        int targetSlot = j.value("targetSlot", -1);
 
         std::string furnType = StringUtils::ToLowerCopy(j.value("furnitureType", ""));
         if (furnType == "none" || furnType == "floor") furnType.clear();
 
         std::string intent = StringUtils::ToLowerCopy(j.value("intent", ""));
-        if (mode == "sex" && intent != "romantic" && intent != "lustful" &&
+        if ((mode == "sex" || mode == "vampire_bite_sexual") &&
+            intent != "romantic" && intent != "lustful" &&
             intent != "transactional" && intent != "dom" && intent != "aggressive") {
             intent.clear();
         }
@@ -874,6 +944,26 @@ namespace OStimNavigator {
                 }
                 initiatorSlot = remappedInitiator;
             }
+            if (biterSlot >= 0) {
+                int remappedBiter = -1;
+                for (size_t i = 0; i < slots.size(); ++i) {
+                    if (slots[i].origIndex == biterSlot) {
+                        remappedBiter = static_cast<int>(i);
+                        break;
+                    }
+                }
+                biterSlot = remappedBiter;
+            }
+            if (targetSlot >= 0) {
+                int remappedTarget = -1;
+                for (size_t i = 0; i < slots.size(); ++i) {
+                    if (slots[i].origIndex == targetSlot) {
+                        remappedTarget = static_cast<int>(i);
+                        break;
+                    }
+                }
+                targetSlot = remappedTarget;
+            }
             if (!dominantSlots.empty()) {
                 std::unordered_set<int> remappedDom;
                 for (size_t i = 0; i < slots.size(); ++i) {
@@ -904,6 +994,8 @@ namespace OStimNavigator {
         const uint32_t actorCount = static_cast<uint32_t>(slots.size());
         const auto& countBucket = sceneDB.GetScenesByActorCount(actorCount);
         const bool checkReqs = validateReqs && actionDB.IsLoaded() && propsDB.IsLoaded();
+        const bool isVampireBiteMode =
+            (mode == "vampire_bite_nonsexual" || mode == "vampire_bite_sexual");
 
         struct BaseCandidate {
             const SceneData* scene = nullptr;
@@ -923,6 +1015,12 @@ namespace OStimNavigator {
                 const bool allowIntroOrIdle = (mode == "afterglow") ||
                     (mode == "dance" && SceneRagDatabase::SceneMatchesDanceFilter(scene, requiredTagsRaw, excludedTagsRaw));
                 if (scene->isTransition || blockedByNonRandom || (scene->isIntroOrIdle && !allowIntroOrIdle)) {
+                    continue;
+                }
+                // Omit vampire bite scenes from all general RAG searches (sex, change scene, slow start,
+                // GM advance, group join/invite, care, dance, afterglow) so vampire bites only occur via
+                // deliberate StartVampireBite / ChangeToVampireBite actions.
+                if (!isVampireBiteMode && SceneIsVampireBiteScene(scene, actionDB)) {
                     continue;
                 }
                 if (!CheckSceneActorCompat(scene, slots, useIntendedSex, checkReqs)) {
@@ -1063,6 +1161,144 @@ namespace OStimNavigator {
                 tRelaxFurn.danceRequiredTagsCsv  = requiredTagsRaw;
                 tRelaxFurn.danceExcludedTagsCsv  = excludedTagsRaw;
                 ladder.push_back(tRelaxFurn);
+            }
+        } else if (mode == "vampire_bite_nonsexual") {
+            // Strictly non-sexual vampire bite / feeding scenes (StartVampireBite or ChangeToVampireBite
+            // during a Care/Dance thread). Never falls back to hugging or sexual scenes.
+            std::unordered_set<std::string> tagBlacklist;
+            if (useIntentRule && !intent.empty()) {
+                if (intent == "transactional") {
+                    tagBlacklist = {"platonic", "aggressive"};
+                } else {
+                    tagBlacklist = BlacklistOtherIntentsSet(intent);
+                }
+            }
+
+            auto pushNonSexVampTier = [&](int reqBiter,
+                                          int reqTarget,
+                                          const std::unordered_set<std::string>& tagsBlocked,
+                                          const std::string& reqTag,
+                                          bool relaxFurn,
+                                          const char* lbl) {
+                FilterTier t{};
+                t.sceneTagBlacklist        = tagsBlocked;
+                t.requiredSceneTag         = reqTag;
+                t.allowRelaxedFurniture    = relaxFurn;
+                t.label                    = lbl;
+                t.vampireBiteOnly          = true;
+                t.vampireBiteNonSexualOnly = true;
+                t.requiredBiterSlot        = reqBiter;
+                t.requiredTargetSlot       = reqTarget;
+                ladder.push_back(std::move(t));
+            };
+
+            auto pushNonSexPair = [&](int reqBiter, int reqTarget, const char* prefix) {
+                if (!intent.empty()) {
+                    pushNonSexVampTier(reqBiter, reqTarget, tagBlacklist, intent, false, prefix);
+                }
+                if (!tagBlacklist.empty()) {
+                    pushNonSexVampTier(reqBiter, reqTarget, tagBlacklist, "", false, prefix);
+                }
+                pushNonSexVampTier(reqBiter, reqTarget, {}, "", false, prefix);
+            };
+
+            if (biterSlot >= 0 && targetSlot >= 0) {
+                pushNonSexPair(biterSlot, targetSlot, "vbite:nonsex:biter+target");
+            }
+            if (biterSlot >= 0) {
+                pushNonSexPair(biterSlot, -1, "vbite:nonsex:biter");
+            } else if (targetSlot >= 0) {
+                pushNonSexPair(-1, targetSlot, "vbite:nonsex:target");
+            }
+            pushNonSexPair(-1, -1, "vbite:nonsex:any");
+            if (!forceFurniture && !furnType.empty()) {
+                if (biterSlot >= 0 && targetSlot >= 0) {
+                    pushNonSexVampTier(biterSlot, targetSlot, {}, "", true, "vbite:nonsex:biter+target+relaxFurnitureToFloor");
+                }
+                if (biterSlot >= 0) {
+                    pushNonSexVampTier(biterSlot, -1, {}, "", true, "vbite:nonsex:biter+relaxFurnitureToFloor");
+                }
+                pushNonSexVampTier(-1, -1, {}, "", true, "vbite:nonsex:relaxFurnitureToFloor");
+            }
+        } else if (mode == "vampire_bite_sexual") {
+            // ChangeToVampireBite during an active Sexual thread: prefer sexual vampire bite scenes
+            // (intercourse/oral/foreplay + vampirebiting), falling back to non-sexual/sensual vampire
+            // bite scenes on the same furniture if no sexual bite exists for that setup/furniture.
+            const bool isDomOrAgg = (intent == "dom" || intent == "aggressive");
+            const bool isBed = strictFurnTypes.count("bed") > 0 ||
+                               furnType.find("bed") != std::string::npos;
+            const StanceMode initialStance = isBed ? StanceMode::NotAllStanding : StanceMode::None;
+
+            std::unordered_set<std::string> tagBlacklist;
+            std::string reqSceneTag;
+            if (useIntentRule && !intent.empty()) {
+                tagBlacklist = BlacklistOtherIntentsSet(intent);
+                if (isDomOrAgg) {
+                    if (isFemDom) reqSceneTag = "femdom";
+                    else tagBlacklist.insert("femdom");
+                }
+            }
+            std::unordered_set<std::string> tagBlacklistNoFemdom =
+                (useIntentRule && !intent.empty()) ? BlacklistOtherIntentsSet(intent) : std::unordered_set<std::string>{};
+
+            auto pushSexVampTier = [&](bool sexualOnly,
+                                       bool nonSexualOnly,
+                                       int reqBiter,
+                                       int reqTarget,
+                                       const std::unordered_set<std::string>& tagsBlocked,
+                                       const std::string& reqTag,
+                                       StanceMode stance,
+                                       bool relaxFurn,
+                                       const char* lbl) {
+                FilterTier t{};
+                t.sceneTagBlacklist        = tagsBlocked;
+                t.requiredSceneTag         = reqTag;
+                t.stance                   = stance;
+                t.allowRelaxedFurniture    = relaxFurn;
+                t.label                    = lbl;
+                t.requireOpenPoolPlayable  = true;
+                t.vampireBiteOnly          = true;
+                t.vampireBiteSexualOnly    = sexualOnly;
+                t.vampireBiteNonSexualOnly = nonSexualOnly;
+                t.requiredBiterSlot        = reqBiter;
+                t.requiredTargetSlot       = reqTarget;
+                ladder.push_back(std::move(t));
+            };
+
+            auto pushSexVampPass = [&](int reqBiter, int reqTarget, const char* lblSexual, const char* lblSensual) {
+                pushSexVampTier(true, false, reqBiter, reqTarget, tagBlacklist, reqSceneTag, initialStance, false, lblSexual);
+                if (initialStance != StanceMode::None) {
+                    pushSexVampTier(true, false, reqBiter, reqTarget, tagBlacklist, reqSceneTag, StanceMode::None, false, lblSexual);
+                }
+                pushSexVampTier(true, false, reqBiter, reqTarget, tagBlacklistNoFemdom, "", StanceMode::None, false, lblSexual);
+                pushSexVampTier(true, false, reqBiter, reqTarget, {}, "", StanceMode::None, false, lblSexual);
+                pushSexVampTier(false, true, reqBiter, reqTarget, tagBlacklistNoFemdom, "", StanceMode::None, false, lblSensual);
+                pushSexVampTier(false, true, reqBiter, reqTarget, {}, "", StanceMode::None, false, lblSensual);
+            };
+
+            // Preserve exact (biterSlot, targetSlot) first across sexual + sensual vampire bites,
+            // then biterSlot with any target, before relaxing to anyBiter (-1).
+            if (biterSlot >= 0 && targetSlot >= 0) {
+                pushSexVampPass(biterSlot, targetSlot, "vbite:sex:sexual+biter+target", "vbite:sex:sensualFallback+biter+target");
+            }
+            if (biterSlot >= 0) {
+                pushSexVampPass(biterSlot, -1, "vbite:sex:sexual+biter", "vbite:sex:sensualFallback+biter");
+            } else if (targetSlot >= 0) {
+                pushSexVampPass(-1, targetSlot, "vbite:sex:sexual+target", "vbite:sex:sensualFallback+target");
+            }
+            pushSexVampPass(-1, -1, "vbite:sex:sexual+any", "vbite:sex:sensualFallback+any");
+
+            if (!forceFurniture && !furnType.empty()) {
+                if (biterSlot >= 0 && targetSlot >= 0) {
+                    pushSexVampTier(true, false, biterSlot, targetSlot, {}, "", StanceMode::None, true, "vbite:sex:sexual+biter+target+relaxFurnitureToFloor");
+                    pushSexVampTier(false, false, biterSlot, targetSlot, {}, "", StanceMode::None, true, "vbite:sex:any+biter+target+relaxFurnitureToFloor");
+                }
+                if (biterSlot >= 0) {
+                    pushSexVampTier(true, false, biterSlot, -1, {}, "", StanceMode::None, true, "vbite:sex:sexual+biter+relaxFurnitureToFloor");
+                    pushSexVampTier(false, false, biterSlot, -1, {}, "", StanceMode::None, true, "vbite:sex:any+biter+relaxFurnitureToFloor");
+                }
+                pushSexVampTier(true, false, -1, -1, {}, "", StanceMode::None, true, "vbite:sex:sexual+relaxFurnitureToFloor");
+                pushSexVampTier(false, false, -1, -1, {}, "", StanceMode::None, true, "vbite:sex:any+relaxFurnitureToFloor");
             }
         } else if (mode == "care") {
             std::vector<std::string> blacklist = {"sexual", "dancing"};
@@ -1212,7 +1448,8 @@ namespace OStimNavigator {
             }
         }
 
-        const bool isOpenPoolRanking = (mode != "care" && mode != "afterglow" && mode != "dance");
+        const bool isOpenPoolRanking =
+            (mode != "care" && mode != "afterglow" && mode != "dance" && mode != "vampire_bite_nonsexual");
 
         // Prepare normalized query vector if valid.
         std::vector<float> normQuery;
@@ -1668,6 +1905,154 @@ namespace OStimNavigator {
         const auto types = GetSceneDanceTypes(scene, requiredTagsCsv);
         for (const auto& t : types) {
             if (t == target) return true;
+        }
+        return false;
+    }
+
+    bool SceneRagDatabase::SceneIsVampireBite(const SceneData* scene, bool* outIsSexual) {
+        if (outIsSexual) *outIsSexual = false;
+        if (!scene) return false;
+        const auto& actionDB = ActionDatabase::GetSingleton();
+        if (!SceneIsVampireBiteScene(scene, actionDB)) return false;
+        if (outIsSexual) {
+            *outIsSexual = !SceneIsNonSexualForDance(scene, actionDB);
+        }
+        return true;
+    }
+
+    bool SceneRagDatabase::HasVampireBiteScenes(bool allowSexual, bool allowNonSexual) const {
+        if (!allowSexual && !allowNonSexual) return false;
+        auto& sceneDB = SceneDatabase::GetSingleton();
+        auto& actionDB = ActionDatabase::GetSingleton();
+        if (!sceneDB.IsLoaded()) return false;
+
+        std::shared_lock ragLock(m_mutex);
+        for (const auto* scene : sceneDB.GetAllScenes()) {
+            if (!scene || scene->isTransition || scene->isIntroOrIdle) continue;
+            if (!SceneIsVampireBiteScene(scene, actionDB)) continue;
+            if (!SceneHasPlayableOpenPoolAction(scene, actionDB)) continue;
+            auto recIt = m_records.find(scene->id);
+            if (recIt != m_records.end() && recIt->second.isClimaxStage) {
+                continue;
+            }
+            const bool isNonSex = SceneIsNonSexualForDance(scene, actionDB);
+            if ((isNonSex && allowNonSexual) || (!isNonSex && allowSexual)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool SceneRagDatabase::HasCompatibleVampireBiteScene(
+        const uint32_t* actorFormIDs,
+        uint32_t actorCount,
+        bool sortActorsForOStim,
+        const char* furnitureType,
+        bool inferThreadFurniture,
+        bool allowSexual,
+        bool allowNonSexual,
+        bool allowSpawnedFurniture,
+        const char* excludeSceneId) const {
+        if (!actorFormIDs || actorCount == 0 || (!allowSexual && !allowNonSexual)) {
+            return false;
+        }
+
+        auto& sceneDB = SceneDatabase::GetSingleton();
+        auto& actionDB = ActionDatabase::GetSingleton();
+        auto& furnDB = FurnitureDatabase::GetSingleton();
+        auto& propsDB = ActorPropertiesDatabase::GetSingleton();
+        if (!sceneDB.IsLoaded()) return false;
+
+        std::vector<RE::Actor*> actors;
+        actors.reserve(actorCount);
+        for (uint32_t i = 0; i < actorCount; ++i) {
+            if (actorFormIDs[i] != 0) {
+                if (auto* a = RE::TESForm::LookupByID<RE::Actor>(actorFormIDs[i])) {
+                    actors.push_back(a);
+                }
+            }
+        }
+        if (actors.size() != actorCount) return false;
+
+        auto filterDefaults = SceneFilter::GetThreadDefaultSettings();
+        const bool useIntendedSex = filterDefaults.useIntendedSex;
+        const bool validateReqs = filterDefaults.validateRequirements;
+
+        if (validateReqs && propsDB.IsLoaded()) {
+            propsDB.ClearCache();
+        }
+
+        std::vector<SlotCompatInfo> slots(actors.size());
+        for (size_t i = 0; i < actors.size(); ++i) {
+            slots[i] = BuildActorSlotInfo(actors[i], true, propsDB);
+        }
+        bool allowSamePenisSwap = false;
+        if (sortActorsForOStim && slots.size() > 1) {
+            FormUtils::SortSlotsForOStim(slots);
+            if (slots.size() == 2 && slots[0].hasPenis == slots[1].hasPenis) {
+                const bool hasPlayer = (slots[0].actor && slots[0].actor->IsPlayerRef()) ||
+                                       (slots[1].actor && slots[1].actor->IsPlayerRef());
+                if (!hasPlayer ||
+                    (!FormUtils::IsGlobalEnabled(0xDF1, "OStim.esp") &&
+                     !FormUtils::IsGlobalEnabled(0xDF2, "OStim.esp"))) {
+                    // StartOStimVampireBite passes [biter, target] (with fallback to [target, biter]) before
+                    // OActorUtil.Sort, so either ordering is reachable pre-start when both share schlong status.
+                    allowSamePenisSwap = true;
+                }
+            }
+        }
+
+        std::string furnType = StringUtils::ToLowerCopy(furnitureType ? furnitureType : "");
+        if (furnType == "none" || furnType == "floor") furnType.clear();
+
+        std::unordered_set<std::string> strictFurnTypes;
+        if (furnDB.IsLoaded()) {
+            if (!furnType.empty()) {
+                strictFurnTypes = furnDB.GetFurnitureTypesFromID(furnType);
+            } else if (inferThreadFurniture && slots[0].actor) {
+                strictFurnTypes = furnDB.GetFurnitureTypesFromActor(slots[0].actor);
+            } else {
+                strictFurnTypes = furnDB.GetFurnitureTypesFromID("none");
+            }
+        }
+
+        std::string excludedLower = StringUtils::ToLowerCopy(excludeSceneId ? excludeSceneId : "");
+        const bool checkReqs = validateReqs && actionDB.IsLoaded() && propsDB.IsLoaded();
+        const auto& countBucket = sceneDB.GetScenesByActorCount(static_cast<uint32_t>(slots.size()));
+        std::vector<SlotCompatInfo> swappedSlots;
+        if (allowSamePenisSwap) {
+            swappedSlots = {slots[1], slots[0]};
+        }
+
+        std::shared_lock ragLock(m_mutex);
+        for (const auto* scene : countBucket) {
+            if (!scene) continue;
+            const bool blockedByNonRandom = scene->isSpawnedFurniture
+                ? !allowSpawnedFurniture
+                : scene->noRandomSelection;
+            if (scene->isTransition || blockedByNonRandom || scene->isIntroOrIdle) continue;
+            if (!excludedLower.empty() && StringUtils::ToLowerCopy(scene->id) == excludedLower) continue;
+            if (!SceneIsVampireBiteScene(scene, actionDB)) continue;
+            if (!SceneHasPlayableOpenPoolAction(scene, actionDB)) continue;
+
+            auto recIt = m_records.find(scene->id);
+            if (recIt != m_records.end() && recIt->second.isClimaxStage) {
+                continue;
+            }
+
+            const bool isNonSex = SceneIsNonSexualForDance(scene, actionDB);
+            if (isNonSex && !allowNonSexual) continue;
+            if (!isNonSex && !allowSexual) continue;
+
+            const bool furnOk = furnDB.IsLoaded()
+                ? furnDB.IsSceneCompatible(strictFurnTypes, scene->furnitureType)
+                : (scene->furnitureType == furnType);
+            if (!furnOk) continue;
+
+            if (CheckSceneActorCompat(scene, slots, useIntendedSex, checkReqs) ||
+                (allowSamePenisSwap && CheckSceneActorCompat(scene, swappedSlots, useIntendedSex, checkReqs))) {
+                return true;
+            }
         }
         return false;
     }

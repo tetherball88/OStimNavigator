@@ -333,6 +333,10 @@ namespace OStimNavigator {
                 return false;
             }
 
+            if (SceneRagDatabase::SceneIsVampireBite(cand)) {
+                return false;
+            }
+
             return true;
         };
 
